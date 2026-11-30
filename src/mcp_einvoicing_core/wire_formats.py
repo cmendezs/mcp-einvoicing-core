@@ -155,6 +155,21 @@ class EN16931UBLSerializer:
         """
         return None
 
+    def _get_party_tax_schemes(self, party: EN16931Party) -> list[tuple[str, str]]:
+        """Return the ``(company_id, tax_scheme_code)`` pairs to emit as ``cac:PartyTaxScheme``.
+
+        Opt-in hook (v1.37.0) for country subclasses whose party carries a tax
+        registration other than, or in addition to, the VAT number. PINT AE, for
+        example, identifies a seller that is not VAT-registered by its 10-digit TIN
+        under a ``TaxScheme/ID`` of ``TIN`` (IBT-032). Pairs are emitted in the
+        order returned, one ``PartyTaxScheme`` each. The base implementation
+        returns ``[(party.vat_id, "VAT")]`` when ``vat_id`` is set and ``[]``
+        otherwise, so output is unchanged for packages that do not override it.
+        """
+        if party.vat_id:
+            return [(party.vat_id, "VAT")]
+        return []
+
     def serialize(self, invoice: EN16931Invoice) -> bytes:
         root = self._build_root(invoice)
         return self._to_bytes(root)
@@ -266,11 +281,11 @@ class EN16931UBLSerializer:
 
         self._build_address(p, party.address)
 
-        if party.vat_id:
+        for company_id, scheme_code in self._get_party_tax_schemes(party):
             pts = _sub(p, _CAC, "PartyTaxScheme")
-            _sub(pts, _CBC, "CompanyID", party.vat_id)
+            _sub(pts, _CBC, "CompanyID", company_id)
             ts = _sub(pts, _CAC, "TaxScheme")
-            _sub(ts, _CBC, "ID", "VAT")
+            _sub(ts, _CBC, "ID", scheme_code)
 
         legal = _sub(p, _CAC, "PartyLegalEntity")
         _sub(legal, _CBC, "RegistrationName", party.name)

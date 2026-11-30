@@ -420,6 +420,49 @@ class TestUBLSerializer:
         assert children.index("Price") < children.index("ItemPriceExtension")
 
 
+class TestPartyTaxSchemeHook:
+    """``_get_party_tax_schemes`` opt-in hook (v1.37.0)."""
+
+    _CAC = "{urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2}"
+    _CBC = "{urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2}"
+
+    def _seller_schemes(self, serializer: EN16931UBLSerializer, invoice: EN16931Invoice):
+        root = etree.fromstring(serializer.serialize(invoice))
+        party = root.find(f"{self._CAC}AccountingSupplierParty/{self._CAC}Party")
+        return [
+            (
+                pts.findtext(f"{self._CBC}CompanyID"),
+                pts.findtext(f"{self._CAC}TaxScheme/{self._CBC}ID"),
+            )
+            for pts in party.findall(f"{self._CAC}PartyTaxScheme")
+        ]
+
+    def test_default_emits_vat_scheme(self):
+        schemes = self._seller_schemes(EN16931UBLSerializer(), _make_invoice())
+        assert schemes == [("FR12345678901", "VAT")]
+
+    def test_default_emits_nothing_without_vat_id(self):
+        seller = _make_invoice().seller.model_copy(update={"vat_id": None})
+        schemes = self._seller_schemes(EN16931UBLSerializer(), _make_invoice(seller=seller))
+        assert schemes == []
+
+    def test_override_emits_non_vat_scheme(self):
+        class _TinSerializer(EN16931UBLSerializer):
+            def _get_party_tax_schemes(self, party):
+                return [("1234567890", "TIN")]
+
+        schemes = self._seller_schemes(_TinSerializer(), _make_invoice())
+        assert schemes == [("1234567890", "TIN")]
+
+    def test_override_emits_multiple_schemes_in_order(self):
+        class _TwoSerializer(EN16931UBLSerializer):
+            def _get_party_tax_schemes(self, party):
+                return [("123456789012345", "VAT"), ("1234567890", "TIN")]
+
+        schemes = self._seller_schemes(_TwoSerializer(), _make_invoice())
+        assert schemes == [("123456789012345", "VAT"), ("1234567890", "TIN")]
+
+
 # ---------------------------------------------------------------------------
 # UBL round-trip tests
 # ---------------------------------------------------------------------------

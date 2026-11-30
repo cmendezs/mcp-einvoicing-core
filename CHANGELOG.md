@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.37.0] - 2026-11-30
+
+### Added
+- `EN16931UBLSerializer._get_party_tax_schemes(party)`: opt-in hook returning the `(company_id, tax_scheme_code)` pairs emitted as `cac:PartyTaxScheme`. A country subclass can now emit a non-VAT tax registration (for example PINT AE's seller TIN under `TaxScheme/ID` `TIN`, IBT-032), several registrations on one party, or none. The default returns `[(vat_id, "VAT")]` when `vat_id` is set and `[]` otherwise, so existing output is unchanged.
+
+---
+
 ## [1.36.0] - 2026-11-21
 
 ### Added
