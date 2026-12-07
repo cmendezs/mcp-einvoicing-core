@@ -877,9 +877,14 @@ class BaseEInvoicingClient:
         json: Any | None = None,
         data: dict[str, Any] | None = None,
         files: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
         retry_on_401: bool = True,
     ) -> httpx.Response:
-        """Public HTTP request. Country packages should call this instead of `_request`."""
+        """Public HTTP request. Country packages should call this instead of `_request`.
+
+        ``headers`` adds request-specific headers (for example a pagination token). It
+        never replaces a header the client sets itself, such as ``Authorization``.
+        """
         return await self._request(
             method,
             path,
@@ -887,6 +892,7 @@ class BaseEInvoicingClient:
             json=json,
             data=data,
             files=files,
+            headers=headers,
             retry_on_401=retry_on_401,
         )
 
@@ -899,6 +905,7 @@ class BaseEInvoicingClient:
         json: Any | None = None,
         data: dict[str, Any] | None = None,
         files: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
         retry_on_401: bool = True,
     ) -> httpx.Response:
         """Execute an HTTP request with automatic 401 retry and backoff for 429/503.
@@ -913,15 +920,20 @@ class BaseEInvoicingClient:
         client = await self._get_client()
 
         for attempt in range(self._max_retries + 1):
-            headers = await self._get_headers()
+            request_headers = await self._get_headers()
             # Content-Type is set automatically by httpx for json/multipart
             if json is not None and files is None:
-                headers["Content-Type"] = "application/json"
+                request_headers["Content-Type"] = "application/json"
+            if headers:
+                reserved = {name.lower() for name in request_headers}
+                request_headers.update(
+                    {k: v for k, v in headers.items() if k.lower() not in reserved}
+                )
 
             response = await client.request(
                 method,
                 url,
-                headers=headers,
+                headers=request_headers,
                 params=params,
                 json=json,
                 data=data,
@@ -938,6 +950,7 @@ class BaseEInvoicingClient:
                     json=json,
                     data=data,
                     files=files,
+                    headers=headers,
                     retry_on_401=False,
                 )
 

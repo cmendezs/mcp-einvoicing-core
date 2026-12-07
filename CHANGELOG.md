@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.38.0] - 2026-12-07
+
+### Added
+- `BaseEInvoicingClient.request()` / `_request()` accept an optional `headers` mapping for request-specific headers such as a pagination token. Headers the client sets itself (`Authorization`, `Accept`, `Content-Type`, API key) are never replaced. The mapping is kept across the 401 and 429/503 retries.
+
+---
+
 ## [1.37.0] - 2026-11-30
 
 ### Added

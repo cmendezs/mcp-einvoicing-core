@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.38.0] - 2026-12-07
+
+- `BaseEInvoicingClient.request` accepts an optional `headers` argument for per-request headers; headers set by the client are never replaced.
+
 ### [1.36.0] - 2026-11-21
 #### Added
 - `audit.run_check_core_coverage()` accepts an optional `out_of_scope_modules={module_path: reason}`. A declared module yields one `[OUT_OF_SCOPE]` finding (reason plus unused-symbol count) instead of one `[MISSING]` warning per unused symbol. An empty reason raises `ValueError`. Default behaviour is unchanged.
