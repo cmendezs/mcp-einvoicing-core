@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.39.0] - 2026-12-07
+
+- `ConfirmationGate` can bind a confirmation token to its action and call arguments (`action=` and `payload=`), and `pending_response` no longer returns a token for a different call. Unbound `is_confirmed(token)` calls keep working until each tool passes the new arguments.
+
 ### [1.38.0] - 2026-12-07
 
 - `BaseEInvoicingClient.request` accepts an optional `headers` argument for per-request headers; headers set by the client are never replaced.

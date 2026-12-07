@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.39.0] - 2026-12-07
+
+### Security
+- `ConfirmationGate`: a confirmation token can now be bound to the call it was issued for. Until now `is_confirmed(token)` only checked that the token existed and had not expired, so a token issued for one gated tool, or for one set of arguments, also confirmed another. Tool handlers must pass `action=` and `payload=` to `is_confirmed()`, and `payload=` to `pending_response()`, to get this protection.
+
+### Added
+- `ConfirmationGate.is_confirmed()` accepts keyword-only `action`, `payload` and `summary`; `ConfirmationGate.pending_response()` accepts keyword-only `payload`; `ConfirmationStore.issue()` accepts `payload`. Only a SHA-256 digest of the payload is stored.
+- `ConfirmationStore.matches()`: checks that a live token was issued for a given action, summary and payload.
+
+### Changed
+- `pending_response()` returns the supplied token again only when action, summary and payload all match; otherwise it issues a new one. It previously returned any live token under the new action and summary.
+- `is_confirmed(token)` without `action` still works for tokens issued without a payload, but now rejects a token that was issued with one.
+
+---
+
 ## [1.38.0] - 2026-12-07
 
 ### Added

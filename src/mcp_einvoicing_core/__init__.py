@@ -247,7 +247,7 @@ from mcp_einvoicing_core.xml_utils import (
     xml_optional,
 )
 
-__version__ = "1.38.0"
+__version__ = "1.39.0"
 
 __all__ = [
     # Archive provider
