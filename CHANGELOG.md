@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.41.0] - 2026-12-08
+
+### Security
+- `ConfirmationGate`: two concurrent calls carrying the same confirmation token could both execute the action, for example submitting a document twice, because the token was only removed once the action had finished. `is_confirmed()` now validates and claims the token in one atomic step. Existing handlers get this protection without code changes.
+
+### Changed
+- `is_confirmed()` returns `True` at most once per token. After a failed or cancelled action the same token returns `awaiting_confirmation` again with a new token, so a retry needs a new confirmation.
+
+### Added
+- `ConfirmationGate.release()` and `ConfirmationStore.release()`: make a claimed token usable again, for handlers that know the action did not take place.
+- `ConfirmationStore.claim()`: the atomic check-and-claim used by `is_confirmed()`.
+
 ## [1.40.0] - 2026-12-08
 
 ### Added

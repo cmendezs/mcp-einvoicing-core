@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.41.0] - 2026-12-08
+
+`ConfirmationGate.is_confirmed()` now claims the confirmation token atomically, so two concurrent calls with one token can no longer both execute. A token confirms at most one execution; after a failed action a new confirmation is required. Adds `release()` for handlers that know nothing was sent.
+
 ### [1.40.0] - 2026-12-08
 
 - `TaxIdentifier.validate_gln` checks a GS1 Global Location Number (Peppol scheme `0088`). Documentation no longer mentions a "PINT-BE" format, which does not exist.

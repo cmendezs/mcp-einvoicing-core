@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import enum
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 
@@ -62,8 +65,8 @@ class TestBinding:
 
     def test_altered_summary_is_rejected(self, gate: ConfirmationGate) -> None:
         token = _issue(gate, payload=None)
-        assert gate.is_confirmed(token, action="submit_invoice", summary="Submit INV-1")
         assert not gate.is_confirmed(token, action="submit_invoice", summary="Submit INV-2")
+        assert gate.is_confirmed(token, action="submit_invoice", summary="Submit INV-1")
 
     def test_omitting_the_payload_does_not_skip_the_check(self, gate: ConfirmationGate) -> None:
         token = _issue(gate)
@@ -99,6 +102,82 @@ class TestBinding:
     def test_binding_arguments_require_an_action(self, gate: ConfirmationGate, extra: dict) -> None:
         with pytest.raises(ValueError, match="action"):
             gate.is_confirmed(_issue(gate), **extra)
+
+
+class TestSingleUse:
+    def _confirm(self, gate: ConfirmationGate, token: str) -> bool:
+        return gate.is_confirmed(token, action="submit_invoice", payload=ARGS)
+
+    def test_a_token_confirms_once(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        assert self._confirm(gate, token)
+        assert not self._confirm(gate, token)
+
+    def test_legacy_check_confirms_once(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate, payload=None)
+        assert gate.is_confirmed(token)
+        assert not gate.is_confirmed(token)
+
+    def test_concurrent_handlers_execute_once(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        executed: list[int] = []
+
+        async def handler(call: int) -> None:
+            if not self._confirm(gate, token):
+                return
+            await asyncio.sleep(0)
+            executed.append(call)
+            gate.consume(token)
+
+        async def run() -> None:
+            await asyncio.gather(*(handler(i) for i in range(5)))
+
+        asyncio.run(run())
+        assert executed == [0]
+
+    def test_concurrent_threads_claim_once(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        barrier = threading.Barrier(8)
+
+        def attempt(_: int) -> bool:
+            barrier.wait()
+            return self._confirm(gate, token)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert sum(pool.map(attempt, range(8))) == 1
+
+    def test_claimed_token_is_replaced_on_retry(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        assert self._confirm(gate, token)
+        assert _issue(gate, token=token) != token
+
+    def test_released_token_confirms_again(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        assert self._confirm(gate, token)
+        gate.release(token)
+        assert self._confirm(gate, token)
+
+    def test_release_does_not_restore_a_consumed_token(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        assert self._confirm(gate, token)
+        gate.consume(token)
+        gate.release(token)
+        assert not self._confirm(gate, token)
+
+    def test_release_keeps_the_binding(self, gate: ConfirmationGate) -> None:
+        token = _issue(gate)
+        assert self._confirm(gate, token)
+        gate.release(token)
+        assert not gate.is_confirmed(token, action="delete_invoice", payload=ARGS)
+
+    def test_matches_does_not_claim(self) -> None:
+        store = ConfirmationStore()
+        token = store.issue("submit_invoice", "Submit INV-1")
+        assert store.matches(token, action="submit_invoice")
+        assert store.is_valid(token)
+        assert store.claim(token, action="submit_invoice")
+        assert not store.is_valid(token)
+        assert not store.matches(token, action="submit_invoice")
 
 
 class TestPendingResponse:
@@ -167,8 +246,8 @@ class TestPayloadDigest:
         self, gate: ConfirmationGate, issued: object, replayed: object
     ) -> None:
         token = _issue(gate, payload={"v": issued})
-        assert gate.is_confirmed(token, action="submit_invoice", payload={"v": issued})
         assert not gate.is_confirmed(token, action="submit_invoice", payload={"v": replayed})
+        assert gate.is_confirmed(token, action="submit_invoice", payload={"v": issued})
 
     def test_sets_and_enums_are_stable(self, gate: ConfirmationGate) -> None:
         token = _issue(gate, payload={"s": {"b", "a"}, "c": _Colour.RED})

@@ -18,8 +18,17 @@ Every SIGN, SUBMIT, and DELETE tool uses a two-call pattern:
 
 2. **Second call** (with ``confirmation_token=<token>``):
    The same tool re-receives the original arguments plus the token.
-   It calls ``is_confirmed()`` to validate the token and execute the action.
-   On success the pending entry is consumed (single-use).
+   It calls ``is_confirmed()``, which validates the token and claims it in one
+   atomic step, then executes the action and calls ``consume()``.
+
+Single use
+----------
+A token authorises one execution. ``is_confirmed()`` returns ``True`` once per
+token: a second call with the same token, including one running while the first
+action is still in progress, gets ``awaiting_confirmation`` again. An action
+that fails or is cancelled leaves the token claimed, so a retry needs a new
+confirmation. Call ``release()`` only when the handler knows that nothing was
+sent, signed or deleted, to let the same token be used again before it expires.
 
 Binding a token to a call
 -------------------------
@@ -61,7 +70,7 @@ Usage in a tool handler
                 token=confirmation_token,
                 payload=payload,
             )
-        # token was valid — execute the action
+        # token was valid and is now claimed: execute the action
         result = await _do_submit(xml_content)
         gate.consume(confirmation_token)
         return result
@@ -147,7 +156,8 @@ class ConfirmationStore:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # token → {"action": str, "summary": str, "digest": str | None, "expires_at": float}
+        # token → {"action": str, "summary": str, "digest": str | None,
+        #          "claimed": bool, "expires_at": float}
         self._pending: dict[str, dict[str, Any]] = {}
 
     def issue(self, action: str, summary: str, payload: Any = None) -> str:
@@ -171,19 +181,20 @@ class ConfirmationStore:
                 "action": action,
                 "summary": summary,
                 "digest": digest,
+                "claimed": False,
                 "expires_at": time.monotonic() + self.TOKEN_TTL_SECONDS,
             }
         logger.debug("HITL token issued for action %r: %s", action, token[:8] + "…")
         return token
 
     def is_valid(self, token: str) -> bool:
-        """Return True if *token* exists and has not expired.
+        """Return True if *token* exists, has not expired and is unclaimed.
 
-        This does not check what the token was issued for: use ``matches()``
+        This does not check what the token was issued for: use ``claim()``
         before executing an action.
         """
         with self._lock:
-            return self._live_entry(token) is not None
+            return self._usable_entry(token) is not None
 
     def matches(
         self,
@@ -192,7 +203,9 @@ class ConfirmationStore:
         summary: str | None = None,
         payload: Any = None,
     ) -> bool:
-        """Return True if *token* is live and was issued for this call.
+        """Return True if *token* is usable and was issued for this call.
+
+        This only reads the store: use ``claim()`` before executing an action.
 
         *action* and *summary* are compared when given. The payload digest is
         always compared, so a token issued with a payload never matches a
@@ -204,22 +217,42 @@ class ConfirmationStore:
         """
         digest = _payload_digest(payload)
         with self._lock:
+            return self._matching_entry(token, action, summary, digest) is not None
+
+    def claim(
+        self,
+        token: str,
+        action: str | None = None,
+        summary: str | None = None,
+        payload: Any = None,
+    ) -> bool:
+        """Like ``matches()``, and mark the token as in use in the same step.
+
+        Only one caller can claim a given token. A mismatch leaves the token
+        unclaimed.
+
+        Raises:
+            TypeError: *payload* contains a value with no stable representation.
+        """
+        digest = _payload_digest(payload)
+        with self._lock:
+            entry = self._matching_entry(token, action, summary, digest)
+            if entry is None:
+                return False
+            entry["claimed"] = True
+            return True
+
+    def release(self, token: str) -> bool:
+        """Make a claimed *token* usable again.
+
+        Returns True if the token was claimed and has not expired.
+        """
+        with self._lock:
             entry = self._live_entry(token)
-        if entry is None:
-            return False
-        if (
-            (action is not None and action != entry["action"])
-            or (summary is not None and summary != entry["summary"])
-            or digest != entry["digest"]
-        ):
-            logger.warning(
-                "HITL token %s issued for action %r does not match this call (action %r)",
-                token[:8] + "…",
-                entry["action"],
-                action,
-            )
-            return False
-        return True
+            if entry is None or not entry["claimed"]:
+                return False
+            entry["claimed"] = False
+            return True
 
     def consume(self, token: str) -> bool:
         """Remove *token* from the store (single-use enforcement).
@@ -235,6 +268,38 @@ class ConfirmationStore:
         entry = self._pending.get(token)
         if entry is not None and time.monotonic() > entry["expires_at"]:
             del self._pending[token]
+            return None
+        return entry
+
+    def _usable_entry(self, token: str) -> dict[str, Any] | None:
+        """Return the live, unclaimed entry for *token*. The caller holds the lock."""
+        entry = self._live_entry(token)
+        if entry is None or entry["claimed"]:
+            return None
+        return entry
+
+    def _matching_entry(
+        self,
+        token: str,
+        action: str | None,
+        summary: str | None,
+        digest: str | None,
+    ) -> dict[str, Any] | None:
+        """Return the usable entry issued for this call. The caller holds the lock."""
+        entry = self._usable_entry(token)
+        if entry is None:
+            return None
+        if (
+            (action is not None and action != entry["action"])
+            or (summary is not None and summary != entry["summary"])
+            or digest != entry["digest"]
+        ):
+            logger.warning(
+                "HITL token %s issued for action %r does not match this call (action %r)",
+                token[:8] + "…",
+                entry["action"],
+                action,
+            )
             return None
         return entry
 
@@ -285,6 +350,9 @@ class ConfirmationGate:
     ) -> bool:
         """Return True if *token* confirms this call OR if HITL is disabled globally.
 
+        A ``True`` result claims the token, so it is returned at most once per
+        token (see ``release()``). Call this once, immediately before the action.
+
         Args:
             token:   Token supplied by the caller, if any.
             action:  Action name this tool passes to ``pending_response()``.
@@ -305,7 +373,16 @@ class ConfirmationGate:
             return True
         if token is None:
             return False
-        return self._store.matches(token, action=action, summary=summary, payload=payload)
+        return self._store.claim(token, action=action, summary=summary, payload=payload)
+
+    def release(self, token: str | None) -> None:
+        """Make a claimed *token* usable again.
+
+        Only for handlers that know the action did not take place. After a
+        timeout or any other uncertain outcome, leave the token claimed.
+        """
+        if token is not None and not _HITL_DISABLED:
+            self._store.release(token)
 
     def consume(self, token: str | None) -> None:
         """Remove *token* after a confirmed action executes (single-use)."""
