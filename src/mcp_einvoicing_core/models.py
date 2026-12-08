@@ -368,6 +368,30 @@ class TaxIdentifier(BaseModel):
             return False, f"USt-IdNr check digit mismatch: expected {check}, got {cleaned[8]}."
         return True, ""
 
+    # --- GS1 ---
+
+    @staticmethod
+    def validate_gln(identifier: str) -> tuple[bool, str]:
+        """Validate a GS1 Global Location Number (Peppol scheme ``0088``).
+
+        Format: exactly 13 decimal digits, the last one being the GS1 modulo-10
+        check digit (weights 3 and 1 alternating from the rightmost data digit).
+
+        Args:
+            identifier: Raw GLN string. Surrounding whitespace stripped.
+
+        Returns:
+            ``(True, "")`` on success, ``(False, error_message)`` on failure.
+        """
+        cleaned = identifier.strip()
+        if not re.fullmatch(r"[0-9]{13}", cleaned):
+            return False, "GLN must be exactly 13 digits."
+        weighted = sum(int(d) * (1 if i % 2 else 3) for i, d in enumerate(reversed(cleaned[:12])))
+        expected = (10 - weighted % 10) % 10
+        if expected != int(cleaned[12]):
+            return False, f"GLN check digit mismatch: expected {expected}, got {cleaned[12]}."
+        return True, ""
+
     # --- Belgium ---
 
     @staticmethod

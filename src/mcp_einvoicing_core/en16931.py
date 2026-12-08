@@ -3,7 +3,7 @@
 These models represent the **EN 16931** semantic data model — the European
 standard for electronic invoicing (CEN Technical Committee 434).  All
 country implementations that are EN 16931 compliant (ZUGFeRD, XRechnung,
-Peppol BIS Billing 3.0, PINT-BE, FatturaPA extended profiles…) share this
+Peppol BIS Billing 3.0, FatturaPA extended profiles…) share this
 common structure.
 
 Country packages subclass EN16931Invoice and its component models to add

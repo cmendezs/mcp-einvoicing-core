@@ -62,7 +62,7 @@
 
 | البلد | الحزمة | المعيار | النطاق | حالة التغطية |
 |-------|--------|---------|--------|----------------|
-| 🇧🇪 بلجيكا | [`mcp-einvoicing-be`](https://github.com/cmendezs/mcp-einvoicing-be) | Peppol BIS 3.0 / PINT-BE | B2B، 1 يناير 2026 | نشط؛ قواعد التراكب الخاصة بـ Peppol لم يتم التحقق منها (EN 16931 الاساسي فقط) |
+| 🇧🇪 بلجيكا | [`mcp-einvoicing-be`](https://github.com/cmendezs/mcp-einvoicing-be) | Peppol BIS 3.0 | B2B، 1 يناير 2026 | نشط؛ قواعد التراكب الخاصة بـ Peppol لم يتم التحقق منها (EN 16931 الاساسي فقط) |
 | 🇧🇷 البرازيل | [`mcp-nfe-br`](https://github.com/cmendezs/mcp-nfe-br) | NF-e / NFC-e (modelo 55/65, schema 4.00) / NFS-e Nacional | B2B (NF-e) + B2C (NFC-e)، كلاهما الزامي منذ 2008 | نشط؛ اصلاح ضريبي IBS/CBS جار حتى 2033 |
 | 🇫🇷 فرنسا | [`mcp-facture-electronique-fr`](https://github.com/cmendezs/mcp-facture-electronique-fr) | NF XP Z12-012 / NF XP Z12-013 / Factur-X / UBL 2.1 / CII | B2B، طرح تدريجي اعتبارا من 1 سبتمبر 2026 | نشط |
 | 🇩🇪 المانيا | [`mcp-einvoicing-de`](https://github.com/cmendezs/mcp-einvoicing-de) | ZUGFeRD 2.x / XRechnung 3.x | B2B، تدريجي من 2025 الى 2028 | نشط |

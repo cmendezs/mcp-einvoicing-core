@@ -3,6 +3,12 @@
 Reference files for the Peppol SMP/SML transport layer implemented in `peppol.py`.
 All files sourced from the OpenPeppol AISBL publications portal (`https://docs.peppol.eu/edelivery/`).
 
+## Peppol BIS Billing 3.1.0 review (2026-12-08)
+
+The output of `EN16931UBLSerializer` was checked against the 3.1.0 `PEPPOL-EN16931-UBL` and CEN 1.3.17
+Schematron, supplied locally: no fatal failure, two CEN `UBL-CR-*` warnings. The 3.1.0 overlay is not
+stored in this repository and nothing compiled from it ships in the package.
+
 ## Normative XSD schemas
 
 | File | Description | Version | Retrieved |

@@ -62,7 +62,7 @@ auditoria de conformidade para que os pacotes por pais compartilhem uma base com
 
 | Pais | Pacote | Padrao | Escopo | Status de cobertura |
 |------|--------|--------|--------|-----------------------|
-| 🇧🇪 Belgica | [`mcp-einvoicing-be`](https://github.com/cmendezs/mcp-einvoicing-be) | Peppol BIS 3.0 / PINT-BE | B2B, 1 de janeiro de 2026 | Ativo; regras de overlay especificas do Peppol nao verificadas (apenas EN 16931 base) |
+| 🇧🇪 Belgica | [`mcp-einvoicing-be`](https://github.com/cmendezs/mcp-einvoicing-be) | Peppol BIS 3.0 | B2B, 1 de janeiro de 2026 | Ativo; regras de overlay especificas do Peppol nao verificadas (apenas EN 16931 base) |
 | 🇧🇷 Brasil | [`mcp-nfe-br`](https://github.com/cmendezs/mcp-nfe-br) | NF-e / NFC-e (modelo 55/65, schema 4.00) / NFS-e Nacional | B2B (NF-e) + B2C (NFC-e), ambos obrigatorios desde 2008 | Ativo; reforma tributaria IBS/CBS em andamento ate 2033 |
 | 🇫🇷 Franca | [`mcp-facture-electronique-fr`](https://github.com/cmendezs/mcp-facture-electronique-fr) | NF XP Z12-012 / NF XP Z12-013 / Factur-X / UBL 2.1 / CII | B2B, implantacao progressiva a partir de 1 de setembro de 2026 | Ativo |
 | 🇩🇪 Alemanha | [`mcp-einvoicing-de`](https://github.com/cmendezs/mcp-einvoicing-de) | ZUGFeRD 2.x / XRechnung 3.x | B2B, progressiva de 2025 a 2028 | Ativo |

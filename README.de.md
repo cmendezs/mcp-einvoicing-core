@@ -63,7 +63,7 @@ Grundlage aufbauen, ohne Code zu duplizieren.
 
 | Land | Paket | Standard | Geltungsbereich | Abdeckungsstatus |
 |------|-------|----------|------------------|-------------------|
-| 🇧🇪 Belgien | [`mcp-einvoicing-be`](https://github.com/cmendezs/mcp-einvoicing-be) | Peppol BIS 3.0 / PINT-BE | B2B, 1. Januar 2026 | Aktiv; Peppol-spezifische Overlay-Regeln nicht geprueft (nur EN-16931-Basis) |
+| 🇧🇪 Belgien | [`mcp-einvoicing-be`](https://github.com/cmendezs/mcp-einvoicing-be) | Peppol BIS 3.0 | B2B, 1. Januar 2026 | Aktiv; Peppol-spezifische Overlay-Regeln nicht geprueft (nur EN-16931-Basis) |
 | 🇧🇷 Brasilien | [`mcp-nfe-br`](https://github.com/cmendezs/mcp-nfe-br) | NF-e / NFC-e (modelo 55/65, schema 4.00) / NFS-e Nacional | B2B (NF-e) + B2C (NFC-e), beide verpflichtend seit 2008 | Aktiv; IBS/CBS-Steuerreform laeuft bis 2033 |
 | 🇫🇷 Frankreich | [`mcp-facture-electronique-fr`](https://github.com/cmendezs/mcp-facture-electronique-fr) | NF XP Z12-012 / NF XP Z12-013 / Factur-X / UBL 2.1 / CII | B2B, stufenweise Einfuehrung ab 1. September 2026 | Aktiv |
 | 🇩🇪 Deutschland | [`mcp-einvoicing-de`](https://github.com/cmendezs/mcp-einvoicing-de) | ZUGFeRD 2.x / XRechnung 3.x | B2B, stufenweise 2025 bis 2028 | Aktiv |

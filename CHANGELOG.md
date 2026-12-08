@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.40.0] - 2026-12-08
+
+### Added
+- `TaxIdentifier.validate_gln()`: GS1 Global Location Number check (13 digits, modulo-10 check digit), matching Peppol BIS Billing 3.1.0 rule `PEPPOL-COMMON-R040` for scheme `0088`.
+
+### Changed
+- Documentation: removed references to a "PINT-BE" format, which does not exist. Belgium uses Peppol BIS Billing.
+
 ## [1.39.0] - 2026-12-07
 
 ### Security

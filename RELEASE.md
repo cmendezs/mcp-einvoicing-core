@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.40.0] - 2026-12-08
+
+- `TaxIdentifier.validate_gln` checks a GS1 Global Location Number (Peppol scheme `0088`). Documentation no longer mentions a "PINT-BE" format, which does not exist.
+
 ### [1.39.0] - 2026-12-07
 
 - `ConfirmationGate` can bind a confirmation token to its action and call arguments (`action=` and `payload=`), and `pending_response` no longer returns a token for a different call. Unbound `is_confirmed(token)` calls keep working until each tool passes the new arguments.
