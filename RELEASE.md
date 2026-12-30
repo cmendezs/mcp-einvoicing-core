@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.42.1] - 2026-12-30
+
+- PEM key and certificate loading, RSA or ECDSA `sign_data`, `canonicalize_c14n11`, `TaxIdentifier.validate_sa_vat`, and an opt-in to write type 381 under an `Invoice` root.
+
 ### [1.42.0] - 2026-12-30
 
 - `BaseEInvoicingClient.request()` accepts a raw request body through `content`, and `TaxIdentifier.validate_gr_afm` checks the shape of a Greek tax registration number.
