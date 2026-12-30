@@ -50,3 +50,23 @@ resolved_in = "1.42.0"
 description = "TaxIdentifier had no Greek AFM validator. Resolved by adding TaxIdentifier.validate_gr_afm(), a 9-digit shape check. No check digit is verified: no official source for one has been supplied."
 resolved = true
 resolved_in = "1.42.0"
+
+[gap."core.digital_signature.ecdsa_pem"]
+description = "Signers accepted only RSA keys from PKCS#12. Added load_pem_signing_material() and sign_data() with ECDSA support."
+resolved = true
+resolved_in = "1.42.1"
+
+[gap."core.xml_utils.c14n11"]
+description = "No Canonical XML 1.1 helper. Added canonicalize_c14n11()."
+resolved = true
+resolved_in = "1.42.1"
+
+[gap."core.tax_id.sa_vat"]
+description = "No Saudi VAT number check. Added TaxIdentifier.validate_sa_vat()."
+resolved = true
+resolved_in = "1.42.1"
+
+[gap."core.wire_formats.credit_note_root"]
+description = "EN16931UBLSerializer always wrote CreditNote for type 381. Added the _credit_note_as_invoice opt-in."
+resolved = true
+resolved_in = "1.42.1"

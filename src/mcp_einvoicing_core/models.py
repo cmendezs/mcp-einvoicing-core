@@ -906,6 +906,26 @@ class TaxIdentifier(BaseModel):
             return False, "AFM must be exactly 9 digits, without a country prefix."
         return True, ""
 
+    # --- Saudi Arabia ---
+
+    @staticmethod
+    def validate_sa_vat(identifier: str) -> tuple[bool, str]:
+        """Validate the shape of a Saudi VAT registration number.
+
+        15 digits, the first and the last being ``3`` (ZATCA XML Implementation
+        Standard, rules BR-KSA-40 and BR-KSA-44). The standard publishes no
+        check digit, so none is verified.
+
+        Args:
+            identifier: Raw VAT number. Surrounding whitespace is stripped.
+
+        Returns:
+            ``(True, "")`` on success, ``(False, error_message)`` on failure.
+        """
+        if not re.fullmatch(r"3[0-9]{13}3", identifier.strip()):
+            return False, "Saudi VAT number must be 15 digits, starting and ending with 3."
+        return True, ""
+
 
 class PartyAddress(BaseModel):
     """Postal address of a party's registered office.

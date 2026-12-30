@@ -123,7 +123,8 @@ class EN16931UBLSerializer:
 
     The root element is ``<ubl:Invoice>`` for type code 380 and
     ``<ubl:CreditNote>`` for type code 381. All other type codes
-    also produce an Invoice root.
+    also produce an Invoice root. A subclass that sets
+    ``_credit_note_as_invoice`` gets an Invoice root for 381 as well.
 
     Usage::
 
@@ -137,6 +138,11 @@ class EN16931UBLSerializer:
     #: mcp-einvoicing-ae's PINT AE specs. Left False so existing packages'
     #: serialized output is unchanged; a subclass sets it to True to opt in.
     _emit_item_price_extension: bool = False
+
+    #: Opt-in flag for country subclasses whose platform expects type code 381
+    #: under an ``Invoice`` root with ``InvoiceTypeCode`` and ``InvoiceLine``
+    #: (e.g. ZATCA in Saudi Arabia) rather than a UBL ``CreditNote``.
+    _credit_note_as_invoice: bool = False
 
     def _get_party_legal_entity_company_id(
         self, party: EN16931Party
@@ -175,7 +181,7 @@ class EN16931UBLSerializer:
         return self._to_bytes(root)
 
     def _build_root(self, invoice: EN16931Invoice) -> etree._Element:
-        is_credit_note = invoice.invoice_type_code == "381"
+        is_credit_note = invoice.invoice_type_code == "381" and not self._credit_note_as_invoice
         root_local = "CreditNote" if is_credit_note else "Invoice"
         root_ns = _UBL_CREDIT_NOTE_NS if is_credit_note else _UBL_INVOICE_NS
         nsmap = {None: root_ns, **UBL_NSMAP}

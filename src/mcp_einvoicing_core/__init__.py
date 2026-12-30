@@ -53,13 +53,17 @@ from mcp_einvoicing_core.digital_signature import (
     BaseDocumentSigner,
     CAdESSigner,
     CAdESSignerConfig,
+    PEMSigningMaterial,
     SelloDigitalSigner,
     SelloDigitalSignerConfig,
     XAdESEPESSigner,
     XAdESSignerConfig,
     XMLDSigSigner,
     XMLDSigSignerConfig,
+    canonicalize_c14n11,
     load_certificate_der,
+    load_pem_signing_material,
+    sign_data,
 )
 from mcp_einvoicing_core.download_rules import DownloadSpec, download_artefacts
 from mcp_einvoicing_core.en16931 import (
@@ -247,7 +251,7 @@ from mcp_einvoicing_core.xml_utils import (
     xml_optional,
 )
 
-__version__ = "1.42.0"
+__version__ = "1.42.1"
 
 __all__ = [
     # Archive provider
@@ -481,6 +485,10 @@ __all__ = [
     "SelloDigitalSignerConfig",
     "SelloDigitalSigner",
     "load_certificate_der",
+    "PEMSigningMaterial",
+    "load_pem_signing_material",
+    "sign_data",
+    "canonicalize_c14n11",
     # Audit infrastructure (mcp-einvoicing-core[audit] optional extra)
     "DEFAULT_CORE_MODULES",
     "KNOWN_SHARED_HELPERS",

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.42.1] - 2026-12-30
+
+### Added
+- `load_pem_signing_material` and `PEMSigningMaterial`: load a PEM private key with its certificate.
+- `sign_data`: sign with an RSA or elliptic-curve key, from data or from a digest.
+- `canonicalize_c14n11`: Canonical XML 1.1 for elements without inherited `xml:*` attributes.
+- `TaxIdentifier.validate_sa_vat`: shape check for the Saudi VAT registration number.
+- `EN16931UBLSerializer._credit_note_as_invoice`: opt-in to write type code 381 under an `Invoice` root. Default output is unchanged.
+
 ## [1.42.0] - 2026-12-30
 
 ### Added

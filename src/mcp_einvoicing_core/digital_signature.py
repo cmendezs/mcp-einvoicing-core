@@ -44,6 +44,7 @@ import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from lxml import etree
 
@@ -445,6 +446,131 @@ def _sign_bytes(private_key: object, data: bytes, hash_algorithm: str = "sha256"
         ) from exc
     hash_obj = {"sha1": hashes.SHA1(), "sha256": hashes.SHA256()}[hash_algorithm]
     return private_key.sign(data, padding.PKCS1v15(), hash_obj)  # type: ignore[union-attr]
+
+
+@dataclass(frozen=True)
+class PEMSigningMaterial:
+    """Private key and certificate loaded from PEM, for platform-specific signatures.
+
+    Attributes:
+        private_key: RSA or elliptic-curve private key from ``cryptography``.
+            Left out of ``repr`` so it does not reach logs.
+        certificate_der: DER-encoded certificate.
+        certificate_sha256: SHA-256 digest of *certificate_der* (raw bytes).
+        issuer_dn: Issuer name as an RFC 4514 string.
+        serial_number: Certificate serial number.
+        public_key_der: DER ``SubjectPublicKeyInfo`` of the certificate key.
+        certificate_signature: The issuer's signature on the certificate.
+    """
+
+    private_key: object = field(repr=False)
+    certificate_der: bytes
+    certificate_sha256: bytes
+    issuer_dn: str
+    serial_number: int
+    public_key_der: bytes
+    certificate_signature: bytes
+
+
+def load_pem_signing_material(
+    key_pem: bytes, cert_pem: bytes, password: bytes | None = None
+) -> PEMSigningMaterial:
+    """Load a PEM private key and its PEM certificate.
+
+    Args:
+        key_pem: PEM-encoded private key (RSA or elliptic curve).
+        cert_pem: PEM-encoded certificate. With several certificates, the first
+            one is used.
+        password: Passphrase of the private key, or ``None`` if unprotected.
+
+    Returns:
+        The key and the certificate fields a signature needs.
+
+    Raises:
+        ValueError: If either input cannot be parsed, or if the key does not
+            belong to the certificate.
+        TypeError: If *password* does not fit the key's encryption state.
+    """
+    from cryptography import x509  # noqa: PLC0415
+    from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
+
+    private_key = serialization.load_pem_private_key(key_pem, password=password)
+    cert = x509.load_pem_x509_certificate(cert_pem)
+
+    def _spki(public_key: Any) -> bytes:
+        return bytes(
+            public_key.public_bytes(
+                serialization.Encoding.DER,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+        )
+
+    public_key_der = _spki(cert.public_key())
+    if _spki(private_key.public_key()) != public_key_der:
+        raise ValueError("The private key does not match the certificate.")
+
+    certificate_der = cert.public_bytes(serialization.Encoding.DER)
+    return PEMSigningMaterial(
+        private_key=private_key,
+        certificate_der=certificate_der,
+        certificate_sha256=hashlib.sha256(certificate_der).digest(),
+        issuer_dn=cert.issuer.rfc4514_string(),
+        serial_number=cert.serial_number,
+        public_key_der=public_key_der,
+        certificate_signature=cert.signature,
+    )
+
+
+def sign_data(
+    private_key: object,
+    data: bytes,
+    hash_algorithm: str = "sha256",
+    *,
+    prehashed: bool = False,
+) -> bytes:
+    """Sign *data* with an RSA (PKCS#1 v1.5) or elliptic-curve (ECDSA) key.
+
+    ECDSA signatures are returned DER-encoded. XMLDSig's ``ecdsa-sha256``
+    method expects the concatenated ``r || s`` form instead; convert with
+    ``cryptography``'s ``decode_dss_signature`` where that form is required.
+
+    Args:
+        private_key: RSA or elliptic-curve private key from ``cryptography``.
+        data: Bytes to sign, or their digest when *prehashed* is true.
+        hash_algorithm: ``"sha1"`` or ``"sha256"``.
+        prehashed: Treat *data* as an already computed digest.
+
+    Raises:
+        TypeError: If *private_key* is neither an RSA nor an elliptic-curve key.
+    """
+    from cryptography.hazmat.primitives import hashes  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils  # noqa: PLC0415
+
+    digest = {"sha1": hashes.SHA1(), "sha256": hashes.SHA256()}[hash_algorithm]
+    algorithm = utils.Prehashed(digest) if prehashed else digest
+    if isinstance(private_key, ec.EllipticCurvePrivateKey):
+        return private_key.sign(data, ec.ECDSA(algorithm))
+    if isinstance(private_key, rsa.RSAPrivateKey):
+        return private_key.sign(data, padding.PKCS1v15(), algorithm)
+    raise TypeError("private_key must be an RSA or elliptic-curve private key.")
+
+
+def canonicalize_c14n11(element: etree._Element) -> bytes:
+    """Canonicalise *element* as Canonical XML 1.1, without comments.
+
+    lxml offers Canonical XML 1.0. Version 1.1 differs from it in how ``xml:*``
+    attributes of omitted ancestors are inherited, so the 1.0 output is also the
+    1.1 output when no ancestor of *element* carries such an attribute. That
+    case is the only one supported.
+
+    Raises:
+        ValueError: If an ancestor of *element* has an ``xml:*`` attribute.
+    """
+    xml_ns = "{http://www.w3.org/XML/1998/namespace}"
+    for ancestor in element.iterancestors():
+        if any(str(name).startswith(xml_ns) for name in ancestor.attrib):
+            raise ValueError("C14N 1.1 with inherited xml:* attributes is not supported.")
+    return bytes(etree.tostring(element, method="c14n", with_comments=False))
 
 
 class XAdESEPESSigner(BaseDocumentSigner):
