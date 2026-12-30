@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.43.0] - 2026-12-31
+
+### Added
+- `path_safety` module: `safe_path_segment()` validates an identifier before it is placed in a URL path or file name, and `resolve_within()` joins a file name to a directory and refuses any result outside it. Both raise the new `UnsafePathError`, which is both a `ValidationError` and a `ValueError`.
+
+### Changed
+- `BaseEInvoicingClient` refuses a request path containing a `.` or `..` segment, percent-encoded or not, before any network call.
+
 ## [1.42.4] - 2026-12-31
 
 All additions are opt-in. The existing serialisers, parsers and models are unchanged.

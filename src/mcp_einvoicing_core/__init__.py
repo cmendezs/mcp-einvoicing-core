@@ -93,6 +93,7 @@ from mcp_einvoicing_core.exceptions import (
     PartyValidationError,
     PlatformError,
     SchematronValidationError,
+    UnsafePathError,
     ValidationError,
     XSDValidationError,
 )
@@ -117,6 +118,7 @@ from mcp_einvoicing_core.models import (
     TaxIdValidationResult,
     VATSummary,
 )
+from mcp_einvoicing_core.path_safety import resolve_within, safe_path_segment
 from mcp_einvoicing_core.pdf import CANONICAL_HYBRID_PDF_FILENAMES, PDFEmbedder
 from mcp_einvoicing_core.pdf_tools import identify_and_extract_pdf, register_pdf_tools
 from mcp_einvoicing_core.peppol import (
@@ -272,7 +274,7 @@ from mcp_einvoicing_core.xml_utils import (
     xml_optional,
 )
 
-__version__ = "1.42.4"
+__version__ = "1.43.0"
 
 __all__ = [
     # Archive provider
@@ -289,7 +291,11 @@ __all__ = [
     "SearchCriteria",
     "SubmissionMetadata",
     "SubmitResult",
+    # Path safety
+    "resolve_within",
+    "safe_path_segment",
     # Exceptions
+    "UnsafePathError",
     "EInvoicingError",
     "ValidationError",
     "PartyValidationError",

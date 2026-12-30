@@ -32,6 +32,13 @@ class ValidationError(EInvoicingError):
     """A document, field, or identifier failed validation."""
 
 
+class UnsafePathError(ValidationError, ValueError):
+    """A caller-supplied value would escape its directory or API endpoint.
+
+    Also a ``ValueError``, so handlers for invalid arguments catch it.
+    """
+
+
 class PartyValidationError(ValidationError):
     """Seller or buyer party block is invalid.
 

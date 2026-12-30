@@ -45,6 +45,7 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings
 
 from mcp_einvoicing_core.exceptions import AuthenticationError, PlatformError
+from mcp_einvoicing_core.path_safety import reject_dot_segments
 
 logger = logging.getLogger(__name__)
 
@@ -922,9 +923,12 @@ class BaseEInvoicingClient:
           to _retry_delay() (Retry-After header or exponential backoff).
         - Error body parsing is delegated to _parse_error_body(), which
           subclasses can override for platform-specific error schemas.
+        - A path with a "." or ".." segment raises UnsafePathError before any
+          token or network call.
         """
         if content is not None and (json is not None or data is not None or files is not None):
             raise ValueError("content cannot be combined with json, data or files")
+        reject_dot_segments(path)
         url = f"{self._base_url}{path}"
         client = await self._get_client()
 

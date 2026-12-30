@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.43.0] - 2026-12-31
+
+- New `path_safety` helpers, `safe_path_segment()` and `resolve_within()`, validate identifiers used in URLs and file names. `BaseEInvoicingClient` refuses request paths containing `.` or `..` segments.
+
 ### [1.42.4] - 2026-12-31
 
 - Adds opt-in features: rule sets from operator folders with a compile command, an unknown-field check, Croatian and Romanian identifier validators, extended UBL invoice classes and safe ZIP reading. Existing output is unchanged.
