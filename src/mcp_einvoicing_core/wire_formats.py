@@ -21,6 +21,7 @@ Design principles:
 - Serialisers use lxml.etree for consistent namespace handling.
 - Amounts use ``format_amount`` with EN 16931 rounding rules
   (ROUND_HALF_UP for line/totals, ROUND_HALF_EVEN for VAT).
+- Unit prices, percentages and quantities are written unrounded.
 - Dates are ISO 8601 (YYYY-MM-DD) for UBL; YYYYMMDD format-102 for CII.
 
 [Inference: BT/BG mappings derived from EN 16931-1:2017 Table 2 and cross-
@@ -44,6 +45,7 @@ from mcp_einvoicing_core.en16931 import (
     EN16931PaymentMeans,
     EN16931Tax,
 )
+from mcp_einvoicing_core.exceptions import DocumentGenerationError
 from mcp_einvoicing_core.xml_utils import format_amount, safe_fromstring
 
 # ---------------------------------------------------------------------------
@@ -103,6 +105,28 @@ def _fmt(value: Decimal, rounding: str = ROUND_HALF_UP) -> str:
 
 def _fmt_vat(value: Decimal) -> str:
     return format_amount(value, rounding_mode=ROUND_HALF_EVEN)
+
+
+def _fmt_exact(value: Decimal) -> str:
+    """Write *value* unrounded, with at least two decimals and never an exponent."""
+    whole, _, decimals = format(value, "f").partition(".")
+    return f"{whole}.{decimals.rstrip('0').ljust(2, '0')}"
+
+
+def _sub_rate(parent: etree._Element, ns: str, local: str, category: str, rate: Decimal) -> None:
+    """Add a VAT rate, except for category O: BR-O-05, BR-O-06 and BR-O-07 forbid one."""
+    if category != "O":
+        _sub(parent, ns, local, _fmt_exact(rate))
+
+
+def _require_accounting_currency(invoice: EN16931Invoice) -> None:
+    if (
+        invoice.tax_total_in_accounting_currency is not None
+        and not invoice.vat_accounting_currency_code
+    ):
+        raise DocumentGenerationError(
+            "tax_total_in_accounting_currency (BT-111) needs vat_accounting_currency_code (BT-6)."
+        )
 
 
 def _date_ubl(d: date) -> str:
@@ -176,11 +200,20 @@ class EN16931UBLSerializer:
             return [(party.vat_id, "VAT")]
         return []
 
+    def _format_unit_price(self, value: Decimal) -> str:
+        """Return the net unit price (BT-146) as written in the document.
+
+        EN 16931 sets no limit on its decimals, so it is not rounded. Override
+        this for a platform that requires a fixed number of decimals.
+        """
+        return _fmt_exact(value)
+
     def serialize(self, invoice: EN16931Invoice) -> bytes:
         root = self._build_root(invoice)
         return self._to_bytes(root)
 
     def _build_root(self, invoice: EN16931Invoice) -> etree._Element:
+        _require_accounting_currency(invoice)
         is_credit_note = invoice.invoice_type_code == "381" and not self._credit_note_as_invoice
         root_local = "CreditNote" if is_credit_note else "Invoice"
         root_ns = _UBL_CREDIT_NOTE_NS if is_credit_note else _UBL_INVOICE_NS
@@ -204,7 +237,8 @@ class EN16931UBLSerializer:
         # cbc:PaymentDueDate emitted below in _build_payment_means is a
         # separate, schema-valid but functionally distinct element that
         # BR-CO-25 does not look at; kept as-is, not a duplicate to remove.
-        if invoice.due_date:
+        # The CreditNote schema has no DueDate: there PaymentDueDate carries BT-9.
+        if invoice.due_date and not is_credit_note:
             _sub(root, _CBC, "DueDate", _date_ubl(invoice.due_date))
         _sub(
             root,
@@ -214,6 +248,7 @@ class EN16931UBLSerializer:
         )
         _sub_opt(root, _CBC, "Note", invoice.note)
         _sub(root, _CBC, "DocumentCurrencyCode", invoice.currency_code)
+        _sub_opt(root, _CBC, "TaxCurrencyCode", invoice.vat_accounting_currency_code)
         _sub_opt(root, _CBC, "BuyerReference", invoice.buyer_reference)
 
         if invoice.billing_period_start or invoice.billing_period_end:
@@ -239,10 +274,18 @@ class EN16931UBLSerializer:
             _sub(contract_ref, _CBC, "ID", invoice.contract_reference)
 
         if invoice.project_reference:
-            proj_ref = _sub(root, _CAC, "AdditionalDocumentReference")
+            # The CreditNote schema has no ProjectReference: BT-11 is then a
+            # supporting document with type code 50.
+            proj_ref = _sub(
+                root, _CAC, "AdditionalDocumentReference" if is_credit_note else "ProjectReference"
+            )
             _sub(proj_ref, _CBC, "ID", invoice.project_reference)
+            if is_credit_note:
+                _sub(proj_ref, _CBC, "DocumentTypeCode", "50")
 
         self._build_party(root, "AccountingSupplierParty", invoice.seller)
+        if invoice.payment_means and invoice.payment_means.creditor_id:
+            self._add_creditor_id(root, invoice.payment_means.creditor_id)
         self._build_party(root, "AccountingCustomerParty", invoice.buyer)
 
         if invoice.delivery_date:
@@ -272,6 +315,22 @@ class EN16931UBLSerializer:
             self._build_line(root, line, invoice.currency_code, line_tag, is_credit_note)
 
         return root
+
+    @staticmethod
+    def _add_creditor_id(root: etree._Element, creditor_id: str) -> None:
+        """Add BT-90 as the seller's PartyIdentification with scheme SEPA."""
+        party = root.find(f"{_q(_CAC, 'AccountingSupplierParty')}/{_q(_CAC, 'Party')}")
+        if party is None:
+            return
+        before = {
+            _q(_CBC, "EndpointID"),
+            _q(_CBC, "IndustryClassificationCode"),
+            _q(_CAC, "PartyIdentification"),
+        }
+        position = sum(child.tag in before for child in party)
+        identification = etree.Element(_q(_CAC, "PartyIdentification"))
+        _sub(identification, _CBC, "ID", creditor_id).set("schemeID", "SEPA")
+        party.insert(position, identification)
 
     def _build_party(self, parent: etree._Element, wrapper: str, party: EN16931Party) -> None:
         # Element order follows the UBL 2.1 PartyType xsd:sequence: EndpointID →
@@ -334,12 +393,12 @@ class EN16931UBLSerializer:
             if pm.bic:
                 fib = _sub(fa, _CAC, "FinancialInstitutionBranch")
                 _sub(fib, _CBC, "ID", pm.bic)
-        if pm.mandate_reference:
+        if pm.mandate_reference or pm.debited_account_id:
             mandate = _sub(el, _CAC, "PaymentMandate")
-            _sub(mandate, _CBC, "ID", pm.mandate_reference)
-            if pm.creditor_id:
+            _sub_opt(mandate, _CBC, "ID", pm.mandate_reference)
+            if pm.debited_account_id:
                 payer = _sub(mandate, _CAC, "PayerFinancialAccount")
-                _sub(payer, _CBC, "ID", pm.creditor_id)
+                _sub(payer, _CBC, "ID", pm.debited_account_id)
 
     def _build_allowance_charge(
         self, parent: etree._Element, ac: EN16931AllowanceCharge, currency: str
@@ -349,7 +408,7 @@ class EN16931UBLSerializer:
         _sub_opt(el, _CBC, "AllowanceChargeReasonCode", ac.reason_code)
         _sub_opt(el, _CBC, "AllowanceChargeReason", ac.reason)
         if ac.percentage is not None:
-            _sub(el, _CBC, "MultiplierFactorNumeric", _fmt(ac.percentage))
+            _sub(el, _CBC, "MultiplierFactorNumeric", _fmt_exact(ac.percentage))
         amt = _sub(el, _CBC, "Amount", _fmt(ac.amount))
         amt.set("currencyID", currency)
         if ac.base_amount is not None:
@@ -357,7 +416,7 @@ class EN16931UBLSerializer:
             base.set("currencyID", currency)
         tc = _sub(el, _CAC, "TaxCategory")
         _sub(tc, _CBC, "ID", ac.tax_category)
-        _sub(tc, _CBC, "Percent", _fmt(ac.tax_rate))
+        _sub_rate(tc, _CBC, "Percent", ac.tax_category, ac.tax_rate)
         ts = _sub(tc, _CAC, "TaxScheme")
         _sub(ts, _CBC, "ID", "VAT")
 
@@ -373,11 +432,18 @@ class EN16931UBLSerializer:
             tvat.set("currencyID", invoice.currency_code)
             cat = _sub(sub, _CAC, "TaxCategory")
             _sub(cat, _CBC, "ID", tl.category)
-            _sub(cat, _CBC, "Percent", _fmt(tl.rate))
+            _sub_rate(cat, _CBC, "Percent", tl.category, tl.rate)
             _sub_opt(cat, _CBC, "TaxExemptionReasonCode", tl.exemption_reason_code)
             _sub_opt(cat, _CBC, "TaxExemptionReason", tl.exemption_reason)
             ts = _sub(cat, _CAC, "TaxScheme")
             _sub(ts, _CBC, "ID", "VAT")
+
+        if invoice.tax_total_in_accounting_currency is not None:
+            accounting = _sub(parent, _CAC, "TaxTotal")
+            amount = _sub(
+                accounting, _CBC, "TaxAmount", _fmt_vat(invoice.tax_total_in_accounting_currency)
+            )
+            amount.set("currencyID", invoice.vat_accounting_currency_code or "")
 
     def _build_monetary_total(self, parent: etree._Element, invoice: EN16931Invoice) -> None:
         mt = _sub(parent, _CAC, "LegalMonetaryTotal")
@@ -405,7 +471,7 @@ class EN16931UBLSerializer:
         el = _sub(parent, _CAC, line_tag)
         _sub(el, _CBC, "ID", line.line_id)
         qty_tag = "CreditedQuantity" if is_credit_note else "InvoicedQuantity"
-        qty = _sub(el, _CBC, qty_tag, str(line.quantity))
+        qty = _sub(el, _CBC, qty_tag, format(line.quantity, "f"))
         qty.set("unitCode", line.unit_code)
         ext = _sub(el, _CBC, "LineExtensionAmount", _fmt(line.line_net_amount))
         ext.set("currencyID", currency)
@@ -430,15 +496,15 @@ class EN16931UBLSerializer:
                 sid_el.set("schemeID", line.standard_article_id_scheme)
         cls_tax = _sub(item, _CAC, "ClassifiedTaxCategory")
         _sub(cls_tax, _CBC, "ID", line.tax_category)
-        _sub(cls_tax, _CBC, "Percent", _fmt(line.tax_rate))
+        _sub_rate(cls_tax, _CBC, "Percent", line.tax_category, line.tax_rate)
         ts = _sub(cls_tax, _CAC, "TaxScheme")
         _sub(ts, _CBC, "ID", "VAT")
 
         price = _sub(el, _CAC, "Price")
-        pa = _sub(price, _CBC, "PriceAmount", _fmt(line.unit_price, ROUND_HALF_UP))
+        pa = _sub(price, _CBC, "PriceAmount", self._format_unit_price(line.unit_price))
         pa.set("currencyID", currency)
         if line.unit_price_base_quantity != Decimal("1"):
-            bq = _sub(price, _CBC, "BaseQuantity", str(line.unit_price_base_quantity))
+            bq = _sub(price, _CBC, "BaseQuantity", format(line.unit_price_base_quantity, "f"))
             bq.set("unitCode", line.unit_code)
 
         if self._emit_item_price_extension:
@@ -518,19 +584,36 @@ class EN16931UBLParser:
         profile = get_text("cbc:CustomizationID") or ""
         business_process = get_text("cbc:ProfileID")
         invoice_number = get_text("cbc:ID") or ""
-        issue_date_str = get_text("cbc:IssueDate") or ""
-        issue_date = date.fromisoformat(issue_date_str) if issue_date_str else date.today()
+        issue_date_str = get_text("cbc:IssueDate")
+        if not issue_date_str:
+            raise ValueError("The document has no issue date (BT-2, cbc:IssueDate).")
+        issue_date = date.fromisoformat(issue_date_str)
         type_code = (
             get_text("cbc:InvoiceTypeCode")
             or get_text("cbc:CreditNoteTypeCode")
             or ("381" if is_credit_note else "380")
         )
         currency = get_text("cbc:DocumentCurrencyCode") or "EUR"
+        accounting_currency = get_text("cbc:TaxCurrencyCode")
 
         seller = self._parse_party(find("cac:AccountingSupplierParty/cac:Party"))
         buyer = self._parse_party(find("cac:AccountingCustomerParty/cac:Party"))
 
-        tax_lines = [self._parse_tax_subtotal(s) for s in findall("cac:TaxTotal/cac:TaxSubtotal")]
+        # BT-111 is a TaxTotal of its own, in the accounting currency.
+        tax_totals = []
+        accounting_total: Decimal | None = None
+        for total in findall("cac:TaxTotal"):
+            amount = total.find(_q(_CBC, "TaxAmount"))
+            total_currency = amount.get("currencyID") if amount is not None else None
+            if accounting_currency and total_currency == accounting_currency != currency:
+                accounting_total = Decimal(txt(amount) or "0")
+            else:
+                tax_totals.append(total)
+        tax_lines = [
+            self._parse_tax_subtotal(s)
+            for total in tax_totals
+            for s in total.findall(_q(_CAC, "TaxSubtotal"))
+        ]
 
         mt_prefix = "cac:LegalMonetaryTotal"
         sum_lines = get_decimal(f"{mt_prefix}/cbc:LineExtensionAmount")
@@ -541,7 +624,11 @@ class EN16931UBLParser:
         prepaid = get_decimal(f"{mt_prefix}/cbc:PrepaidAmount")
         rounding = get_decimal(f"{mt_prefix}/cbc:PayableRoundingAmount")
         amount_due = get_decimal(f"{mt_prefix}/cbc:PayableAmount")
-        tax_total = get_decimal("cac:TaxTotal/cbc:TaxAmount")
+        tax_total = (
+            Decimal(txt(tax_totals[0].find(_q(_CBC, "TaxAmount"))) or "0")
+            if tax_totals
+            else Decimal("0")
+        )
 
         line_tag = "cac:CreditNoteLine" if is_credit_note else "cac:InvoiceLine"
         line_items = [self._parse_line(le, is_credit_note) for le in findall(line_tag)]
@@ -550,6 +637,11 @@ class EN16931UBLParser:
         pm_el = find("cac:PaymentMeans")
         if pm_el is not None:
             payment_means = self._parse_payment_means(pm_el)
+            # BT-90 belongs to the payee when there is one, otherwise to the seller.
+            identifier = "cac:PartyIdentification/cbc:ID[@schemeID='SEPA']"
+            payment_means.creditor_id = get_text(f"cac:PayeeParty/{identifier}") or get_text(
+                f"cac:AccountingSupplierParty/cac:Party/{identifier}"
+            )
 
         billing_start: date | None = None
         billing_end: date | None = None
@@ -592,11 +684,13 @@ class EN16931UBLParser:
             invoice_date=issue_date,
             invoice_type_code=type_code,
             currency_code=currency,
+            vat_accounting_currency_code=accounting_currency,
             note=get_text("cbc:Note"),
             buyer_reference=get_text("cbc:BuyerReference"),
             purchase_order_reference=get_text("cac:OrderReference/cbc:ID"),
             contract_reference=get_text("cac:ContractDocumentReference/cbc:ID"),
-            project_reference=get_text("cac:AdditionalDocumentReference/cbc:ID"),
+            project_reference=get_text("cac:ProjectReference/cbc:ID")
+            or get_text("cac:AdditionalDocumentReference[cbc:DocumentTypeCode='50']/cbc:ID"),
             billing_period_start=billing_start,
             billing_period_end=billing_end,
             delivery_date=delivery_date,
@@ -607,6 +701,7 @@ class EN16931UBLParser:
             charges_total=charges_total,
             tax_exclusive_amount=tax_excl,
             tax_total=tax_total,
+            tax_total_in_accounting_currency=accounting_total,
             tax_inclusive_amount=tax_incl,
             prepaid_amount=prepaid,
             rounding_amount=rounding,
@@ -632,7 +727,14 @@ class EN16931UBLParser:
             return tag_el.text.strip() if tag_el is not None and tag_el.text else None
 
         name = txt(el.find(".//" + _q(_CBC, "RegistrationName")))
-        vat_id = txt(el.find(".//" + _q(_CBC, "CompanyID")))
+        # Other CompanyID elements hold the legal registration (BT-30) or another
+        # tax registration (BT-32), never the VAT number.
+        vat_id = None
+        for registration in el.findall(_q(_CAC, "PartyTaxScheme")):
+            code = txt(registration.find(f"{_q(_CAC, 'TaxScheme')}/{_q(_CBC, 'ID')}"))
+            if code and code.upper() == "VAT":
+                vat_id = txt(registration.find(_q(_CBC, "CompanyID")))
+                break
         ep_el = el.find(_q(_CBC, "EndpointID"))
         endpoint = txt(ep_el)
         scheme = ep_el.get("schemeID") if ep_el is not None else None
@@ -704,10 +806,8 @@ class EN16931UBLParser:
         bic = None
         account_name = None
         if fa is not None:
-            iban = (fa.find(_q(_CBC, "ID")) or fa).text  # type: ignore[union-attr]
-            if fa.find(_q(_CBC, "ID")) is not None:
-                iban = fa.find(_q(_CBC, "ID")).text  # type: ignore[union-attr]
-                iban = iban.strip() if iban else None
+            iban_el = fa.find(_q(_CBC, "ID"))
+            iban = iban_el.text.strip() if iban_el is not None and iban_el.text else None
             name_el = fa.find(_q(_CBC, "Name"))
             account_name = name_el.text.strip() if name_el is not None and name_el.text else None
             fib = fa.find(_q(_CAC, "FinancialInstitutionBranch"))
@@ -716,7 +816,7 @@ class EN16931UBLParser:
                 bic = bic_el.text.strip() if bic_el is not None and bic_el.text else None
 
         mandate_ref = None
-        creditor_id = None
+        debited_account_id = None
         mandate_el = el.find(_q(_CAC, "PaymentMandate"))
         if mandate_el is not None:
             id_el = mandate_el.find(_q(_CBC, "ID"))
@@ -724,7 +824,7 @@ class EN16931UBLParser:
             payer_el = mandate_el.find(_q(_CAC, "PayerFinancialAccount"))
             if payer_el is not None:
                 pid = payer_el.find(_q(_CBC, "ID"))
-                creditor_id = pid.text.strip() if pid is not None and pid.text else None
+                debited_account_id = pid.text.strip() if pid is not None and pid.text else None
 
         return EN16931PaymentMeans(
             type_code=txt("PaymentMeansCode") or "30",
@@ -733,7 +833,7 @@ class EN16931UBLParser:
             bic=bic,
             account_name=account_name,
             mandate_reference=mandate_ref,
-            creditor_id=creditor_id,
+            debited_account_id=debited_account_id,
         )
 
     def _parse_allowance_charge(self, el: etree._Element) -> EN16931AllowanceCharge:
@@ -865,11 +965,20 @@ class EN16931CIISerializer:
         xml_bytes = EN16931CIISerializer().serialize(invoice)
     """
 
+    def _format_unit_price(self, value: Decimal) -> str:
+        """Return the net unit price (BT-146) as written in the document.
+
+        EN 16931 sets no limit on its decimals, so it is not rounded. Override
+        this for a platform that requires a fixed number of decimals.
+        """
+        return _fmt_exact(value)
+
     def serialize(self, invoice: EN16931Invoice) -> bytes:
         root = self._build_root(invoice)
         return self._to_bytes(root)
 
     def _build_root(self, invoice: EN16931Invoice) -> etree._Element:
+        _require_accounting_currency(invoice)
         root = etree.Element(_q(_RSM, "CrossIndustryInvoice"), nsmap=CII_NSMAP)
 
         # ExchangedDocumentContext — business process (BT-23) + profile URN (BT-24)
@@ -942,8 +1051,12 @@ class EN16931CIISerializer:
 
         # ApplicableHeaderTradeSettlement
         settlement = _sub(txn, _RAM, "ApplicableHeaderTradeSettlement")
-        if invoice.payment_means and invoice.payment_means.payment_id:
-            _sub(settlement, _RAM, "PaymentReference", invoice.payment_means.payment_id)
+        mandate_reference = None
+        if invoice.payment_means:
+            mandate_reference = invoice.payment_means.mandate_reference
+            _sub_opt(settlement, _RAM, "CreditorReferenceID", invoice.payment_means.creditor_id)
+            _sub_opt(settlement, _RAM, "PaymentReference", invoice.payment_means.payment_id)
+        _sub_opt(settlement, _RAM, "TaxCurrencyCode", invoice.vat_accounting_currency_code)
         _sub(settlement, _RAM, "InvoiceCurrencyCode", invoice.currency_code)
 
         if invoice.payment_means:
@@ -955,13 +1068,14 @@ class EN16931CIISerializer:
         for ac in invoice.allowances_charges:
             self._build_allowance_charge_cii(settlement, ac, invoice.currency_code)
 
-        if invoice.payment_terms or invoice.due_date:
+        if invoice.payment_terms or invoice.due_date or mandate_reference:
             pt = _sub(settlement, _RAM, "SpecifiedTradePaymentTerms")
             _sub_opt(pt, _RAM, "Description", invoice.payment_terms)
             if invoice.due_date:
                 due = _sub(pt, _RAM, "DueDateDateTime")
                 dt = _sub(due, _UDT, "DateTimeString", _date_cii(invoice.due_date))
                 dt.set("format", "102")
+            _sub_opt(pt, _RAM, "DirectDebitMandateID", mandate_reference)
 
         self._build_monetary_summary(settlement, invoice)
         return root
@@ -1000,6 +1114,9 @@ class EN16931CIISerializer:
     def _build_payment_means_cii(self, parent: etree._Element, pm: EN16931PaymentMeans) -> None:
         el = _sub(parent, _RAM, "SpecifiedTradeSettlementPaymentMeans")
         _sub(el, _RAM, "TypeCode", pm.type_code)
+        if pm.debited_account_id:
+            debtor = _sub(el, _RAM, "PayerPartyDebtorFinancialAccount")
+            _sub(debtor, _RAM, "IBANID", pm.debited_account_id)
         if pm.iban:
             acc = _sub(el, _RAM, "PayeePartyCreditorFinancialAccount")
             _sub(acc, _RAM, "IBANID", pm.iban)
@@ -1019,7 +1136,7 @@ class EN16931CIISerializer:
         base = _sub(tax, _RAM, "BasisAmount", _fmt(tl.taxable_amount))
         base.set("currencyID", "")
         _sub(tax, _RAM, "CategoryCode", tl.category)
-        _sub(tax, _RAM, "RateApplicablePercent", _fmt(tl.rate))
+        _sub_rate(tax, _RAM, "RateApplicablePercent", tl.category, tl.rate)
 
     def _build_allowance_charge_cii(
         self, parent: etree._Element, ac: EN16931AllowanceCharge, currency: str
@@ -1027,7 +1144,7 @@ class EN16931CIISerializer:
         el = _sub(parent, _RAM, "SpecifiedTradeAllowanceCharge")
         _sub(el, _RAM, "ChargeIndicator", "true" if ac.is_charge else "false")
         if ac.percentage is not None:
-            _sub(el, _RAM, "CalculationPercent", _fmt(ac.percentage))
+            _sub(el, _RAM, "CalculationPercent", _fmt_exact(ac.percentage))
         if ac.base_amount is not None:
             base = _sub(el, _RAM, "BasisAmount", _fmt(ac.base_amount))
             base.set("currencyID", currency)
@@ -1038,7 +1155,7 @@ class EN16931CIISerializer:
         tc = _sub(el, _RAM, "CategoryTradeTax")
         _sub(tc, _RAM, "TypeCode", "VAT")
         _sub(tc, _RAM, "CategoryCode", ac.tax_category)
-        _sub(tc, _RAM, "RateApplicablePercent", _fmt(ac.tax_rate))
+        _sub_rate(tc, _RAM, "RateApplicablePercent", ac.tax_category, ac.tax_rate)
 
     def _build_monetary_summary(self, parent: etree._Element, invoice: EN16931Invoice) -> None:
         s = _sub(parent, _RAM, "SpecifiedTradeSettlementHeaderMonetarySummation")
@@ -1059,6 +1176,11 @@ class EN16931CIISerializer:
             # require this attribute to be present and bound to InvoiceCurrencyCode.
             if tag == "TaxTotalAmount":
                 el.set("currencyID", invoice.currency_code)
+                if invoice.tax_total_in_accounting_currency is not None:
+                    accounting = _sub(
+                        s, _RAM, tag, _fmt_vat(invoice.tax_total_in_accounting_currency)
+                    )
+                    accounting.set("currencyID", invoice.vat_accounting_currency_code or "")
 
     def _build_line(self, parent: etree._Element, line: EN16931LineItem, currency: str) -> None:
         el = _sub(parent, _RAM, "IncludedSupplyChainTradeLineItem")
@@ -1079,14 +1201,14 @@ class EN16931CIISerializer:
 
         agreement = _sub(el, _RAM, "SpecifiedLineTradeAgreement")
         net_price = _sub(agreement, _RAM, "NetPriceProductTradePrice")
-        charge_amt = _sub(net_price, _RAM, "ChargeAmount", _fmt(line.unit_price, ROUND_HALF_UP))
+        charge_amt = _sub(net_price, _RAM, "ChargeAmount", self._format_unit_price(line.unit_price))
         charge_amt.set("currencyID", currency)
         if line.unit_price_base_quantity != Decimal("1"):
-            bq = _sub(net_price, _RAM, "BasisQuantity", str(line.unit_price_base_quantity))
+            bq = _sub(net_price, _RAM, "BasisQuantity", format(line.unit_price_base_quantity, "f"))
             bq.set("unitCode", line.unit_code)
 
         delivery = _sub(el, _RAM, "SpecifiedLineTradeDelivery")
-        qty = _sub(delivery, _RAM, "BilledQuantity", str(line.quantity))
+        qty = _sub(delivery, _RAM, "BilledQuantity", format(line.quantity, "f"))
         qty.set("unitCode", line.unit_code)
 
         settlement = _sub(el, _RAM, "SpecifiedLineTradeSettlement")
@@ -1100,7 +1222,7 @@ class EN16931CIISerializer:
         tax = _sub(settlement, _RAM, "ApplicableTradeTax")
         _sub(tax, _RAM, "TypeCode", "VAT")
         _sub(tax, _RAM, "CategoryCode", line.tax_category)
-        _sub(tax, _RAM, "RateApplicablePercent", _fmt(line.tax_rate))
+        _sub_rate(tax, _RAM, "RateApplicablePercent", line.tax_category, line.tax_rate)
 
         for ac in line.line_allowances:
             self._build_allowance_charge_cii(settlement, ac, currency)
@@ -1159,11 +1281,9 @@ class EN16931CIIParser:
         type_code = xpath_txt("rsm:ExchangedDocument/ram:TypeCode") or "380"
 
         date_str = xpath_txt("rsm:ExchangedDocument/ram:IssueDateTime/udt:DateTimeString") or ""
-        invoice_date = (
-            date.fromisoformat(f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}")
-            if len(date_str) == 8
-            else date.today()
-        )
+        if len(date_str) != 8:
+            raise ValueError("The document has no issue date (BT-2) in the form YYYYMMDD.")
+        invoice_date = date.fromisoformat(f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}")
 
         note_el = xpath_el("rsm:ExchangedDocument/ram:IncludedNote/ram:Content")
         note = note_el.text.strip() if note_el is not None and note_el.text else None
@@ -1174,6 +1294,7 @@ class EN16931CIIParser:
         settlement = f"{txn}/ram:ApplicableHeaderTradeSettlement"
 
         currency = xpath_txt(f"{settlement}/ram:InvoiceCurrencyCode") or "EUR"
+        accounting_currency = xpath_txt(f"{settlement}/ram:TaxCurrencyCode")
         buyer_reference = xpath_txt(f"{agreement}/ram:BuyerReference")
 
         seller_el = xpath_el(f"{agreement}/ram:SellerTradeParty")
@@ -1228,6 +1349,10 @@ class EN16931CIIParser:
         pm_el = xpath_el(f"{settlement}/ram:SpecifiedTradeSettlementPaymentMeans")
         if pm_el is not None:
             payment_means = self._parse_payment_means_cii(pm_el)
+            payment_means.creditor_id = xpath_txt(f"{settlement}/ram:CreditorReferenceID")
+            payment_means.mandate_reference = xpath_txt(
+                f"{settlement}/ram:SpecifiedTradePaymentTerms/ram:DirectDebitMandateID"
+            )
 
         payment_terms_txt = xpath_txt(
             f"{settlement}/ram:SpecifiedTradePaymentTerms/ram:Description"
@@ -1257,7 +1382,14 @@ class EN16931CIIParser:
         charges_total = dec(f"{summary}/ram:ChargeTotalAmount")
         allowances_total = dec(f"{summary}/ram:AllowanceTotalAmount")
         tax_excl = dec(f"{summary}/ram:TaxBasisTotalAmount")
-        tax_total = dec(f"{summary}/ram:TaxTotalAmount")
+        tax_total = Decimal("0")
+        accounting_total: Decimal | None = None
+        for el in reversed(xpath_els(f"{summary}/ram:TaxTotalAmount")):
+            amount = Decimal((el.text or "").strip() or "0")
+            if accounting_currency and el.get("currencyID") == accounting_currency != currency:
+                accounting_total = amount
+            else:
+                tax_total = amount
         tax_incl = dec(f"{summary}/ram:GrandTotalAmount")
         prepaid = dec(f"{summary}/ram:TotalPrepaidAmount")
         amount_due = dec(f"{summary}/ram:DuePayableAmount")
@@ -1273,6 +1405,7 @@ class EN16931CIIParser:
             invoice_date=invoice_date,
             invoice_type_code=type_code,
             currency_code=currency,
+            vat_accounting_currency_code=accounting_currency,
             note=note,
             buyer_reference=buyer_reference,
             purchase_order_reference=purchase_order,
@@ -1288,6 +1421,7 @@ class EN16931CIIParser:
             charges_total=charges_total,
             tax_exclusive_amount=tax_excl,
             tax_total=tax_total,
+            tax_total_in_accounting_currency=accounting_total,
             tax_inclusive_amount=tax_incl,
             prepaid_amount=prepaid,
             rounding_amount=Decimal("0"),
@@ -1314,7 +1448,7 @@ class EN16931CIIParser:
             return str(results[0]).strip() if results else None
 
         name = txt("ram:Name")
-        vat_id = txt("ram:SpecifiedTaxRegistration/ram:ID")
+        vat_id = txt("ram:SpecifiedTaxRegistration/ram:ID[@schemeID='VA']")
 
         ep_el_list = el.xpath("ram:URIUniversalCommunication/ram:URIID", namespaces={"ram": _RAM})
         endpoint = None
@@ -1396,6 +1530,7 @@ class EN16931CIIParser:
             iban = iban_el.text.strip() if iban_el is not None and iban_el.text else None
             name_el = acc_el.find(_q(_RAM, "AccountName"))
             account_name = name_el.text.strip() if name_el is not None and name_el.text else None
+        debited = el.find(f"{_q(_RAM, 'PayerPartyDebtorFinancialAccount')}/{_q(_RAM, 'IBANID')}")
         fi_el = el.find(_q(_RAM, "PayeeSpecifiedCreditorFinancialInstitution"))
         if fi_el is not None:
             bic_el = fi_el.find(_q(_RAM, "BICID"))
@@ -1406,6 +1541,9 @@ class EN16931CIIParser:
             iban=iban,
             bic=bic,
             account_name=account_name,
+            debited_account_id=debited.text.strip()
+            if debited is not None and debited.text
+            else None,
         )
 
     def _parse_allowance_charge_cii(self, el: etree._Element) -> EN16931AllowanceCharge:

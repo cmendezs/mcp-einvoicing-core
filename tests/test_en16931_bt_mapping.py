@@ -85,6 +85,7 @@ _PAYMENT_MEANS_BT = {
     "payment_id": "BT-83",
     "mandate_reference": "BT-89",
     "creditor_id": "BT-90",
+    "debited_account_id": "BT-91",
 }
 
 _INVOICE_BT = {
@@ -94,6 +95,7 @@ _INVOICE_BT = {
     "invoice_date": "BT-2",
     "invoice_type_code": "BT-3",
     "currency_code": "BT-5",
+    "vat_accounting_currency_code": "BT-6",
     "buyer_reference": "BT-10",
     "purchase_order_reference": "BT-13",
     "contract_reference": "BT-12",
@@ -107,6 +109,7 @@ _INVOICE_BT = {
     "charges_total": "BT-108",
     "tax_exclusive_amount": "BT-109",
     "tax_total": "BT-110",
+    "tax_total_in_accounting_currency": "BT-111",
     "tax_inclusive_amount": "BT-112",
     "prepaid_amount": "BT-113",
     "rounding_amount": "BT-114",

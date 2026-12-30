@@ -61,7 +61,9 @@ Skeleton Schematron: https://github.com/Schematron/schematron
 
 from __future__ import annotations
 
+import ctypes
 import logging
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -338,6 +340,28 @@ def get_xslt_version(stylesheet_path: Path | str) -> str:
     return root.get("version") or "1.0"
 
 
+_saxon_lock = threading.Lock()
+_saxon_started = False
+
+
+def _keep_saxon_running() -> None:
+    """Create one Saxon processor that lives until the process ends.
+
+    When the last processor is freed, Saxon shuts its runtime down. Doing that on
+    another thread than the one that started it aborts the whole process (exit
+    code 99), including at interpreter exit. Servers that run tools in worker
+    threads hit this. The extra reference means the processor is never freed.
+    """
+    global _saxon_started
+    from saxonche import PySaxonProcessor  # type: ignore[import-not-found]
+
+    with _saxon_lock:
+        if not _saxon_started:
+            processor = PySaxonProcessor(license=False)
+            ctypes.pythonapi.Py_IncRef(ctypes.py_object(processor))
+            _saxon_started = True
+
+
 class SaxonSchematronValidator(BaseStructuredValidator):
     """XSLT 2.0/3.0 Schematron validator backed by Saxon-HE via ``saxonche``.
 
@@ -369,13 +393,14 @@ class SaxonSchematronValidator(BaseStructuredValidator):
             raise FileNotFoundError(f"Schematron stylesheet not found: {path}.")
 
         try:
-            from saxonche import PySaxonProcessor  # type: ignore[import-not-found]
+            from saxonche import PySaxonProcessor
         except ImportError as exc:
             raise ImportError(
                 f"Stylesheet {path.name} requires XSLT 2.0/3.0 support (Saxon-HE). "
                 "Install the optional extra with: pip install mcp-einvoicing-core[xslt2]"
             ) from exc
 
+        _keep_saxon_running()
         # PySaxonProcessor is created once per validator; it holds the compiled
         # XSLT executable, which is reused across validate() calls.
         self._proc = PySaxonProcessor(license=False)

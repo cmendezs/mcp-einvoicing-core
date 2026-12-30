@@ -39,7 +39,7 @@ Coverage statement -- core is a deliberate common subset, not a full
 implementation of every optional EN 16931 BT/BG. Confirmed omitted from this
 module (verify against Table 2 before assuming a field exists):
 
-  - BT-6 (VAT accounting currency code), BT-7 / BT-8 (VAT due date / code)
+  - BT-7 / BT-8 (VAT due date / code)
   - BT-14 (sales order ref), BT-15 / BT-16 (receiving advice / despatch advice
     ref), BT-17 (tender/lot ref), BT-18 (invoiced object ID), BT-19 (buyer
     accounting ref at document level -- BT-133, the line-level equivalent, IS
@@ -49,7 +49,6 @@ module (verify against Table 2 before assuming a field exists):
     BT-32 (seller tax identifier, non-VAT), BT-33 (seller additional legal
     info) -- EN16931Party only carries `name` (BT-27/44) and `vat_id`
     (BT-31/48) as identifiers
-  - BT-91 (direct debit debited account identifier)
   - BT-127 (line note), BT-128 (line object identifier), BT-132 (line PO
     reference)
   - BT-147 / BT-148 (item price discount / gross price -- only the net price
@@ -282,6 +281,9 @@ class EN16931PaymentMeans(BaseModel):
         None, description="SEPA Direct Debit mandate reference (BT-89)"
     )
     creditor_id: str | None = Field(None, description="SEPA Creditor Identifier (BT-90)")
+    debited_account_id: str | None = Field(
+        None, description="Buyer account debited by a direct debit, e.g. an IBAN (BT-91)"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +348,13 @@ class EN16931Invoice(BaseModel):
     currency_code: Annotated[str, Field(min_length=3, max_length=3)] = Field(
         "EUR", description="ISO 4217 invoice currency code (BT-5)"
     )
+    vat_accounting_currency_code: Annotated[str, Field(min_length=3, max_length=3)] | None = Field(
+        None,
+        description=(
+            "ISO 4217 VAT accounting currency code (BT-6), when it differs from the invoice "
+            "currency. Set tax_total_in_accounting_currency with it."
+        ),
+    )
     document_uuid: str | None = Field(
         None,
         description=(
@@ -397,6 +406,9 @@ class EN16931Invoice(BaseModel):
     )
     tax_exclusive_amount: Decimal = Field(..., description="Invoice total without VAT (BT-109)")
     tax_total: Decimal = Field(..., description="Total VAT amount (BT-110)")
+    tax_total_in_accounting_currency: Decimal | None = Field(
+        None, description="Total VAT amount in the VAT accounting currency (BT-111)"
+    )
     tax_inclusive_amount: Decimal = Field(..., description="Invoice total with VAT (BT-112)")
     prepaid_amount: Decimal = Field(Decimal("0"), description="Prepaid amount (BT-113)")
     rounding_amount: Decimal = Field(Decimal("0"), description="Rounding amount (BT-114)")
@@ -473,7 +485,7 @@ class EN16931Invoice(BaseModel):
         None, description="Preceding invoice issue date (BT-26)"
     )
 
-    @field_validator("currency_code")
+    @field_validator("currency_code", "vat_accounting_currency_code")
     @classmethod
-    def upper_currency(cls, v: str) -> str:
-        return v.upper()
+    def upper_currency(cls, v: str | None) -> str | None:
+        return v.upper() if v else v

@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.42.2] - 2026-12-30
+
+- Corrects the UBL and CII output (unit price decimals, credit note due date, category `O`, project reference, direct debit) and what the parsers read (VAT number, issue date). Adds the VAT accounting currency and stops a Saxon crash at process exit. The XML of affected documents changes.
+
 ### [1.42.1] - 2026-12-30
 
 - PEM key and certificate loading, RSA or ECDSA `sign_data`, `canonicalize_c14n11`, `TaxIdentifier.validate_sa_vat`, and an opt-in to write type 381 under an `Invoice` root.

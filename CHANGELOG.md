@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.42.2] - 2026-12-30
+
+### Fixed
+- UBL and CII: unit prices and percentages are written in full, with at least two decimals. They were rounded to two, so a price of 0.0125 became 0.01.
+- UBL and CII: quantities never use an exponent such as `1E+3`.
+- UBL and CII: no VAT rate for category `O` (not subject to VAT), as rules `BR-O-05`, `BR-O-06` and `BR-O-07` require.
+- UBL: a credit note no longer has a top-level `cbc:DueDate`, which its schema does not allow. The due date stays in `cbc:PaymentDueDate`.
+- UBL: the project reference (BT-11) is written as `cac:ProjectReference`, or on a credit note as a supporting document with type code 50. It was written as a plain supporting document.
+- UBL: the SEPA creditor identifier (BT-90) is written as the seller's `PartyIdentification` with scheme `SEPA`. It was written as the debited account (BT-91).
+- CII: the creditor identifier, the mandate reference and the debited account are written and read. They were dropped.
+- `SaxonSchematronValidator`: a validator created in a worker thread no longer aborts the process (exit code 99) when it is released or when the process ends.
+
+### Changed
+- Parsers read the VAT number only from a VAT registration (`TaxScheme` `VAT` in UBL, `schemeID` `VA` in CII). They took the first number found, which could be a company or tax number.
+- Parsers raise `ValueError` when the issue date (BT-2) is missing. They used today's date.
+- The UBL parser no longer takes any supporting document as the project reference.
+
+### Added
+- `EN16931Invoice.vat_accounting_currency_code` (BT-6) and `tax_total_in_accounting_currency` (BT-111), in UBL and CII.
+- `EN16931PaymentMeans.debited_account_id` (BT-91).
+- `_format_unit_price` on both serializers: override it for a platform that needs a fixed number of decimals.
+
 ## [1.42.1] - 2026-12-30
 
 ### Added

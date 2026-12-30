@@ -70,3 +70,48 @@ resolved_in = "1.42.1"
 description = "EN16931UBLSerializer always wrote CreditNote for type 381. Added the _credit_note_as_invoice opt-in."
 resolved = true
 resolved_in = "1.42.1"
+
+[gap."core.wire_formats.price_decimals"]
+description = "UBL and CII unit prices and percentages were rounded to two decimals. They are now written in full, and _format_unit_price can be overridden."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.credit_note_due_date"]
+description = "A UBL CreditNote was given a top-level DueDate, which its schema does not allow."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.category_o_rate"]
+description = "A VAT rate was written for category O."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.project_reference"]
+description = "BT-11 was written and read as a plain supporting document in UBL."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.accounting_currency"]
+description = "No VAT accounting currency (BT-6) or VAT total in it (BT-111)."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.creditor_identifier"]
+description = "BT-90 was written as the debited account (BT-91) in UBL and dropped in CII."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.parser_vat_id_and_date"]
+description = "Parsers took the first company number as the VAT number and today's date for a missing issue date."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.schematron.saxon_thread_exit"]
+description = "A Saxon validator created in a worker thread aborted the process when it was released or at exit."
+resolved = true
+resolved_in = "1.42.2"
+
+[gap."core.wire_formats.cii_element_order"]
+description = "EN16931CIISerializer output does not follow the CII D16B schema: party and tax elements are out of order, and the billing period and preceding invoice are in the wrong group."
+resolved = false
+resolved_in = ""
