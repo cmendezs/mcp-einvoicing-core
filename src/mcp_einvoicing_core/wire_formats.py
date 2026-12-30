@@ -137,6 +137,12 @@ def _date_cii(d: date) -> str:
     return d.strftime("%Y%m%d")
 
 
+def _sub_date_cii(parent: etree._Element, local: str, d: date, ns: str = _UDT) -> None:
+    """Add a CII date wrapper element holding ``DateTimeString`` in format 102."""
+    text = _sub(_sub(parent, _RAM, local), ns, "DateTimeString", _date_cii(d))
+    text.set("format", "102")
+
+
 # ---------------------------------------------------------------------------
 # UBL 2.1 Serialiser
 # ---------------------------------------------------------------------------
@@ -960,6 +966,9 @@ class EN16931CIISerializer:
     Produces a ``<rsm:CrossIndustryInvoice>`` document conforming to the
     CII D16B schema, compatible with ZUGFeRD 2.x and Factur-X profiles.
 
+    Every amount is in the invoice currency (BT-5). Only ``TaxTotalAmount``
+    carries ``currencyID``: rule CII-DT-031 forbids it on any other amount.
+
     Usage::
 
         xml_bytes = EN16931CIISerializer().serialize(invoice)
@@ -1021,33 +1030,14 @@ class EN16931CIISerializer:
         if invoice.project_reference:
             proj = _sub(agreement, _RAM, "SpecifiedProcuringProject")
             _sub(proj, _RAM, "ID", invoice.project_reference)
-        if invoice.preceding_invoice_reference:
-            prec = _sub(agreement, _RAM, "InvoiceReferencedDocument")
-            _sub(prec, _RAM, "IssuerAssignedID", invoice.preceding_invoice_reference)
-            if invoice.preceding_invoice_date:
-                prec_dt = _sub(prec, _RAM, "FormattedIssueDateTime")
-                dt = _sub(
-                    prec_dt, _QDT, "DateTimeString", _date_cii(invoice.preceding_invoice_date)
-                )
-                dt.set("format", "102")
+            # The schema requires a name; EN 16931 has no term for it.
+            _sub(proj, _RAM, "Name", "Project reference")
 
         # ApplicableHeaderTradeDelivery
         delivery = _sub(txn, _RAM, "ApplicableHeaderTradeDelivery")
         if invoice.delivery_date:
             evt = _sub(delivery, _RAM, "ActualDeliverySupplyChainEvent")
-            occ = _sub(evt, _RAM, "OccurrenceDateTime")
-            dt = _sub(occ, _UDT, "DateTimeString", _date_cii(invoice.delivery_date))
-            dt.set("format", "102")
-        if invoice.billing_period_start or invoice.billing_period_end:
-            period = _sub(delivery, _RAM, "DeliverySpecifiedPeriod")
-            if invoice.billing_period_start:
-                start = _sub(period, _RAM, "StartDateTime")
-                dt = _sub(start, _UDT, "DateTimeString", _date_cii(invoice.billing_period_start))
-                dt.set("format", "102")
-            if invoice.billing_period_end:
-                end = _sub(period, _RAM, "EndDateTime")
-                dt = _sub(end, _UDT, "DateTimeString", _date_cii(invoice.billing_period_end))
-                dt.set("format", "102")
+            _sub_date_cii(evt, "OccurrenceDateTime", invoice.delivery_date)
 
         # ApplicableHeaderTradeSettlement
         settlement = _sub(txn, _RAM, "ApplicableHeaderTradeSettlement")
@@ -1065,6 +1055,13 @@ class EN16931CIISerializer:
         for tl in invoice.tax_lines:
             self._build_tax_cii(settlement, tl)
 
+        if invoice.billing_period_start or invoice.billing_period_end:
+            period = _sub(settlement, _RAM, "BillingSpecifiedPeriod")
+            if invoice.billing_period_start:
+                _sub_date_cii(period, "StartDateTime", invoice.billing_period_start)
+            if invoice.billing_period_end:
+                _sub_date_cii(period, "EndDateTime", invoice.billing_period_end)
+
         for ac in invoice.allowances_charges:
             self._build_allowance_charge_cii(settlement, ac, invoice.currency_code)
 
@@ -1072,35 +1069,21 @@ class EN16931CIISerializer:
             pt = _sub(settlement, _RAM, "SpecifiedTradePaymentTerms")
             _sub_opt(pt, _RAM, "Description", invoice.payment_terms)
             if invoice.due_date:
-                due = _sub(pt, _RAM, "DueDateDateTime")
-                dt = _sub(due, _UDT, "DateTimeString", _date_cii(invoice.due_date))
-                dt.set("format", "102")
+                _sub_date_cii(pt, "DueDateDateTime", invoice.due_date)
             _sub_opt(pt, _RAM, "DirectDebitMandateID", mandate_reference)
 
         self._build_monetary_summary(settlement, invoice)
+
+        if invoice.preceding_invoice_reference:
+            prec = _sub(settlement, _RAM, "InvoiceReferencedDocument")
+            _sub(prec, _RAM, "IssuerAssignedID", invoice.preceding_invoice_reference)
+            if invoice.preceding_invoice_date:
+                _sub_date_cii(prec, "FormattedIssueDateTime", invoice.preceding_invoice_date, _QDT)
         return root
 
     def _build_party_cii(self, parent: etree._Element, tag: str, party: EN16931Party) -> None:
         p = _sub(parent, _RAM, tag)
         _sub(p, _RAM, "Name", party.name)
-        if party.vat_id:
-            tax_reg = _sub(p, _RAM, "SpecifiedTaxRegistration")
-            id_el = _sub(tax_reg, _RAM, "ID", party.vat_id)
-            id_el.set("schemeID", "VA")
-        if party.electronic_address:
-            ep = _sub(p, _RAM, "URIUniversalCommunication")
-            uri = _sub(ep, _RAM, "URIID", party.electronic_address)
-            if party.electronic_address_scheme:
-                uri.set("schemeID", party.electronic_address_scheme)
-        addr = party.address
-        postal = _sub(p, _RAM, "PostalTradeAddress")
-        _sub(postal, _RAM, "PostcodeCode", addr.postcode)
-        _sub(postal, _RAM, "LineOne", addr.line_one)
-        _sub_opt(postal, _RAM, "LineTwo", addr.line_two)
-        _sub(postal, _RAM, "CityName", addr.city)
-        _sub(postal, _RAM, "CountryID", addr.country_code)
-        _sub_opt(postal, _RAM, "CountrySubDivisionName", addr.region)
-
         if party.contact_name or party.contact_phone or party.contact_email:
             contact = _sub(p, _RAM, "DefinedTradeContact")
             _sub_opt(contact, _RAM, "PersonName", party.contact_name)
@@ -1110,6 +1093,25 @@ class EN16931CIISerializer:
             if party.contact_email:
                 em = _sub(contact, _RAM, "EmailURIUniversalCommunication")
                 _sub(em, _RAM, "URIID", party.contact_email)
+
+        addr = party.address
+        postal = _sub(p, _RAM, "PostalTradeAddress")
+        _sub(postal, _RAM, "PostcodeCode", addr.postcode)
+        _sub(postal, _RAM, "LineOne", addr.line_one)
+        _sub_opt(postal, _RAM, "LineTwo", addr.line_two)
+        _sub(postal, _RAM, "CityName", addr.city)
+        _sub(postal, _RAM, "CountryID", addr.country_code)
+        _sub_opt(postal, _RAM, "CountrySubDivisionName", addr.region)
+
+        if party.electronic_address:
+            ep = _sub(p, _RAM, "URIUniversalCommunication")
+            uri = _sub(ep, _RAM, "URIID", party.electronic_address)
+            if party.electronic_address_scheme:
+                uri.set("schemeID", party.electronic_address_scheme)
+        if party.vat_id:
+            tax_reg = _sub(p, _RAM, "SpecifiedTaxRegistration")
+            id_el = _sub(tax_reg, _RAM, "ID", party.vat_id)
+            id_el.set("schemeID", "VA")
 
     def _build_payment_means_cii(self, parent: etree._Element, pm: EN16931PaymentMeans) -> None:
         el = _sub(parent, _RAM, "SpecifiedTradeSettlementPaymentMeans")
@@ -1128,28 +1130,25 @@ class EN16931CIISerializer:
 
     def _build_tax_cii(self, parent: etree._Element, tl: EN16931Tax) -> None:
         tax = _sub(parent, _RAM, "ApplicableTradeTax")
-        ta = _sub(tax, _RAM, "CalculatedAmount", _fmt_vat(tl.tax_amount))
-        ta.set("currencyID", "")  # currencyID omitted at line level per CII
+        _sub(tax, _RAM, "CalculatedAmount", _fmt_vat(tl.tax_amount))
         _sub(tax, _RAM, "TypeCode", "VAT")
         _sub_opt(tax, _RAM, "ExemptionReason", tl.exemption_reason)
-        _sub_opt(tax, _RAM, "ExemptionReasonCode", tl.exemption_reason_code)
-        base = _sub(tax, _RAM, "BasisAmount", _fmt(tl.taxable_amount))
-        base.set("currencyID", "")
+        _sub(tax, _RAM, "BasisAmount", _fmt(tl.taxable_amount))
         _sub(tax, _RAM, "CategoryCode", tl.category)
+        _sub_opt(tax, _RAM, "ExemptionReasonCode", tl.exemption_reason_code)
         _sub_rate(tax, _RAM, "RateApplicablePercent", tl.category, tl.rate)
 
     def _build_allowance_charge_cii(
         self, parent: etree._Element, ac: EN16931AllowanceCharge, currency: str
     ) -> None:
         el = _sub(parent, _RAM, "SpecifiedTradeAllowanceCharge")
-        _sub(el, _RAM, "ChargeIndicator", "true" if ac.is_charge else "false")
+        indicator = _sub(el, _RAM, "ChargeIndicator")
+        _sub(indicator, _UDT, "Indicator", "true" if ac.is_charge else "false")
         if ac.percentage is not None:
             _sub(el, _RAM, "CalculationPercent", _fmt_exact(ac.percentage))
         if ac.base_amount is not None:
-            base = _sub(el, _RAM, "BasisAmount", _fmt(ac.base_amount))
-            base.set("currencyID", currency)
-        amt = _sub(el, _RAM, "ActualAmount", _fmt(ac.amount))
-        amt.set("currencyID", currency)
+            _sub(el, _RAM, "BasisAmount", _fmt(ac.base_amount))
+        _sub(el, _RAM, "ActualAmount", _fmt(ac.amount))
         _sub_opt(el, _RAM, "ReasonCode", ac.reason_code)
         _sub_opt(el, _RAM, "Reason", ac.reason)
         tc = _sub(el, _RAM, "CategoryTradeTax")
@@ -1165,10 +1164,13 @@ class EN16931CIISerializer:
             ("AllowanceTotalAmount", invoice.allowances_total, ROUND_HALF_UP),
             ("TaxBasisTotalAmount", invoice.tax_exclusive_amount, ROUND_HALF_UP),
             ("TaxTotalAmount", invoice.tax_total, ROUND_HALF_EVEN),
+            ("RoundingAmount", invoice.rounding_amount, ROUND_HALF_UP),
             ("GrandTotalAmount", invoice.tax_inclusive_amount, ROUND_HALF_UP),
             ("TotalPrepaidAmount", invoice.prepaid_amount, ROUND_HALF_UP),
             ("DuePayableAmount", invoice.amount_due, ROUND_HALF_UP),
         ]:
+            if tag == "RoundingAmount" and not val:
+                continue
             el = _sub(s, _RAM, tag, format_amount(val, rounding_mode=rounding))
             # Per CII D16B, only the header TaxTotalAmount (BT-110) carries @currencyID,
             # in the invoice currency (BT-5). The other summation amounts must stay
@@ -1188,21 +1190,20 @@ class EN16931CIISerializer:
         _sub(doc, _RAM, "LineID", line.line_id)
 
         product = _sub(el, _RAM, "SpecifiedTradeProduct")
-        if line.seller_article_id:
-            _sub(product, _RAM, "SellerAssignedID", line.seller_article_id)
-        if line.buyer_article_id:
-            _sub(product, _RAM, "BuyerAssignedID", line.buyer_article_id)
         if line.standard_article_id:
             gid = _sub(product, _RAM, "GlobalID", line.standard_article_id)
             if line.standard_article_id_scheme:
                 gid.set("schemeID", line.standard_article_id_scheme)
+        if line.seller_article_id:
+            _sub(product, _RAM, "SellerAssignedID", line.seller_article_id)
+        if line.buyer_article_id:
+            _sub(product, _RAM, "BuyerAssignedID", line.buyer_article_id)
         _sub(product, _RAM, "Name", line.name)
         _sub_opt(product, _RAM, "Description", line.description)
 
         agreement = _sub(el, _RAM, "SpecifiedLineTradeAgreement")
         net_price = _sub(agreement, _RAM, "NetPriceProductTradePrice")
-        charge_amt = _sub(net_price, _RAM, "ChargeAmount", self._format_unit_price(line.unit_price))
-        charge_amt.set("currencyID", currency)
+        _sub(net_price, _RAM, "ChargeAmount", self._format_unit_price(line.unit_price))
         if line.unit_price_base_quantity != Decimal("1"):
             bq = _sub(net_price, _RAM, "BasisQuantity", format(line.unit_price_base_quantity, "f"))
             bq.set("unitCode", line.unit_code)
@@ -1212,13 +1213,6 @@ class EN16931CIISerializer:
         qty.set("unitCode", line.unit_code)
 
         settlement = _sub(el, _RAM, "SpecifiedLineTradeSettlement")
-        if line.buyer_accounting_reference:
-            _sub(
-                settlement,
-                _RAM,
-                "ReceivableSpecifiedTradeAccountingAccount",
-                line.buyer_accounting_reference,
-            )
         tax = _sub(settlement, _RAM, "ApplicableTradeTax")
         _sub(tax, _RAM, "TypeCode", "VAT")
         _sub(tax, _RAM, "CategoryCode", line.tax_category)
@@ -1228,8 +1222,10 @@ class EN16931CIISerializer:
             self._build_allowance_charge_cii(settlement, ac, currency)
 
         total = _sub(settlement, _RAM, "SpecifiedTradeSettlementLineMonetarySummation")
-        la = _sub(total, _RAM, "LineTotalAmount", _fmt(line.line_net_amount))
-        la.set("currencyID", currency)
+        _sub(total, _RAM, "LineTotalAmount", _fmt(line.line_net_amount))
+        if line.buyer_accounting_reference:
+            account = _sub(settlement, _RAM, "ReceivableSpecifiedTradeAccountingAccount")
+            _sub(account, _RAM, "ID", line.buyer_accounting_reference)
 
     @staticmethod
     def _to_bytes(root: etree._Element, pretty_print: bool = True) -> bytes:
@@ -1251,6 +1247,11 @@ class EN16931CIIParser:
 
     Covers the EN 16931 core field set. ZUGFeRD / Factur-X national extensions
     are silently ignored; country parsers subclass and add extraction logic.
+
+    Until 1.42.2, :class:`EN16931CIISerializer` wrote the preceding invoice, the
+    billing period, the charge indicator and the line accounting reference in
+    places the schema does not allow. Those places are still read, after the
+    correct ones, so that documents already issued keep their values.
     """
 
     def parse(self, xml_bytes: bytes) -> EN16931Invoice:
@@ -1276,6 +1277,10 @@ class EN16931CIIParser:
                 "rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID"
             )
             or ""
+        )
+        business_process = xpath_txt(
+            "rsm:ExchangedDocumentContext"
+            "/ram:BusinessProcessSpecifiedDocumentContextParameter/ram:ID"
         )
         invoice_number = xpath_txt("rsm:ExchangedDocument/ram:ID") or ""
         type_code = xpath_txt("rsm:ExchangedDocument/ram:TypeCode") or "380"
@@ -1307,11 +1312,11 @@ class EN16931CIIParser:
         )
         contract_ref = xpath_txt(f"{agreement}/ram:ContractReferencedDocument/ram:IssuerAssignedID")
         project_ref = xpath_txt(f"{agreement}/ram:SpecifiedProcuringProject/ram:ID")
-        preceding_ref = xpath_txt(f"{agreement}/ram:InvoiceReferencedDocument/ram:IssuerAssignedID")
-        preceding_date_str = xpath_txt(
-            f"{agreement}/ram:InvoiceReferencedDocument"
-            "/ram:FormattedIssueDateTime/qdt:DateTimeString"
-        )
+        preceding = f"{settlement}/ram:InvoiceReferencedDocument[1]"
+        if xpath_el(preceding) is None:
+            preceding = f"{agreement}/ram:InvoiceReferencedDocument[1]"
+        preceding_ref = xpath_txt(f"{preceding}/ram:IssuerAssignedID")
+        preceding_date_str = xpath_txt(f"{preceding}/ram:FormattedIssueDateTime/qdt:DateTimeString")
         preceding_date: date | None = None
         if preceding_date_str and len(preceding_date_str) == 8:
             preceding_date = date.fromisoformat(
@@ -1330,12 +1335,11 @@ class EN16931CIIParser:
 
         billing_start: date | None = None
         billing_end: date | None = None
-        period_start_str = xpath_txt(
-            f"{delivery_path}/ram:DeliverySpecifiedPeriod/ram:StartDateTime/udt:DateTimeString"
-        )
-        period_end_str = xpath_txt(
-            f"{delivery_path}/ram:DeliverySpecifiedPeriod/ram:EndDateTime/udt:DateTimeString"
-        )
+        period = f"{settlement}/ram:BillingSpecifiedPeriod"
+        if xpath_el(period) is None:
+            period = f"{delivery_path}/ram:DeliverySpecifiedPeriod"
+        period_start_str = xpath_txt(f"{period}/ram:StartDateTime/udt:DateTimeString")
+        period_end_str = xpath_txt(f"{period}/ram:EndDateTime/udt:DateTimeString")
         if period_start_str and len(period_start_str) == 8:
             billing_start = date.fromisoformat(
                 f"{period_start_str[:4]}-{period_start_str[4:6]}-{period_start_str[6:]}"
@@ -1350,6 +1354,7 @@ class EN16931CIIParser:
         if pm_el is not None:
             payment_means = self._parse_payment_means_cii(pm_el)
             payment_means.creditor_id = xpath_txt(f"{settlement}/ram:CreditorReferenceID")
+            payment_means.payment_id = xpath_txt(f"{settlement}/ram:PaymentReference")
             payment_means.mandate_reference = xpath_txt(
                 f"{settlement}/ram:SpecifiedTradePaymentTerms/ram:DirectDebitMandateID"
             )
@@ -1391,6 +1396,7 @@ class EN16931CIIParser:
             else:
                 tax_total = amount
         tax_incl = dec(f"{summary}/ram:GrandTotalAmount")
+        rounding = dec(f"{summary}/ram:RoundingAmount")
         prepaid = dec(f"{summary}/ram:TotalPrepaidAmount")
         amount_due = dec(f"{summary}/ram:DuePayableAmount")
 
@@ -1401,6 +1407,7 @@ class EN16931CIIParser:
 
         return EN16931Invoice(
             profile=profile,
+            business_process=business_process,
             invoice_number=invoice_number,
             invoice_date=invoice_date,
             invoice_type_code=type_code,
@@ -1424,7 +1431,7 @@ class EN16931CIIParser:
             tax_total_in_accounting_currency=accounting_total,
             tax_inclusive_amount=tax_incl,
             prepaid_amount=prepaid,
-            rounding_amount=Decimal("0"),
+            rounding_amount=rounding,
             amount_due=amount_due,
             tax_lines=tax_lines,
             allowances_charges=allowances_charges,
@@ -1551,8 +1558,8 @@ class EN16931CIIParser:
             found = el.find(_q(_RAM, local))
             return found.text.strip() if found is not None and found.text else None
 
-        is_charge_str = txt("ChargeIndicator") or "false"
-        is_charge = is_charge_str.lower() == "true"
+        indicator = txt(f"ChargeIndicator/{_q(_UDT, 'Indicator')}") or txt("ChargeIndicator") or ""
+        is_charge = indicator.lower() in ("true", "1")
         amount = Decimal(txt("ActualAmount") or "0")
         base_el = el.find(_q(_RAM, "BasisAmount"))
         base_amount = Decimal(base_el.text or "0") if base_el is not None else None
@@ -1622,9 +1629,8 @@ class EN16931CIIParser:
         )
         line_net = Decimal(total_els[0].text or "0") if total_els else Decimal("0")
 
-        acc_ref = txt(
-            "ram:SpecifiedLineTradeSettlement/ram:ReceivableSpecifiedTradeAccountingAccount"
-        )
+        account = "ram:SpecifiedLineTradeSettlement/ram:ReceivableSpecifiedTradeAccountingAccount"
+        acc_ref = txt(f"{account}/ram:ID") or txt(account)
 
         tax_cat_els = el.xpath(
             "ram:SpecifiedLineTradeSettlement/ram:ApplicableTradeTax/ram:CategoryCode",

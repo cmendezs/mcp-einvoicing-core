@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.42.3] - 2026-12-31
+
+### Fixed
+- CII output follows the UN/CEFACT D16B schema. Any invoice with a seller VAT number failed it before.
+  - Party, VAT breakdown and product elements are in the schema order.
+  - The billing period (BT-73, BT-74) is `BillingSpecifiedPeriod`, and the preceding invoice (BT-25, BT-26) is `InvoiceReferencedDocument`, both in the header settlement.
+  - `ChargeIndicator` holds a `udt:Indicator`, the line accounting reference (BT-133) holds an `ID`, and the project reference (BT-11) has the `Name` the schema requires.
+  - `currencyID` is written only on `TaxTotalAmount`, as rule `CII-DT-031` requires.
+- CII parser: charges, billing periods, preceding invoices and line accounting references are read from the schema positions. In documents from other systems, charges were read as allowances and the other values were dropped.
+- CII: the rounding amount (BT-114) is written and read. The business process (BT-23) and the payment reference (BT-83) are read; they were only written.
+
+### Changed
+- The CII parser still reads the positions that versions up to 1.42.2 wrote, when the schema position is absent.
+
 ## [1.42.2] - 2026-12-30
 
 ### Fixed

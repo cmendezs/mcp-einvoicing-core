@@ -112,6 +112,6 @@ resolved = true
 resolved_in = "1.42.2"
 
 [gap."core.wire_formats.cii_element_order"]
-description = "EN16931CIISerializer output does not follow the CII D16B schema: party and tax elements are out of order, and the billing period and preceding invoice are in the wrong group."
-resolved = false
-resolved_in = ""
+description = "EN16931CIISerializer output did not follow the CII D16B schema: elements were out of order or in the wrong group, and EN16931CIIParser read the same wrong places."
+resolved = true
+resolved_in = "1.42.3"

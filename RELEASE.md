@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.42.3] - 2026-12-31
+
+- Makes the CII output valid against the UN/CEFACT D16B schema and reads charges, billing periods, preceding invoices and accounting references from their correct places. The XML of every CII document changes.
+
 ### [1.42.2] - 2026-12-30
 
 - Corrects the UBL and CII output (unit price decimals, credit note due date, category `O`, project reference, direct debit) and what the parsers read (VAT number, issue date). Adds the VAT accounting currency and stops a Saxon crash at process exit. The XML of affected documents changes.
