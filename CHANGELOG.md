@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.42.0] - 2026-12-30
+
+### Added
+- `BaseEInvoicingClient.request()` accepts `content`, a raw request body for platforms that take XML rather than JSON or form data.
+- `TaxIdentifier.validate_gr_afm`: 9-digit shape check for the Greek tax registration number. No check digit is verified.
+
 ## [1.41.0] - 2026-12-08
 
 ### Security

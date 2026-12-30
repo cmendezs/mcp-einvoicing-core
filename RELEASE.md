@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.42.0] - 2026-12-30
+
+- `BaseEInvoicingClient.request()` accepts a raw request body through `content`, and `TaxIdentifier.validate_gr_afm` checks the shape of a Greek tax registration number.
+
 ### [1.41.0] - 2026-12-08
 
 `ConfirmationGate.is_confirmed()` now claims the confirmation token atomically, so two concurrent calls with one token can no longer both execute. A token confirms at most one execution; after a failed action a new confirmation is required. Adds `release()` for handlers that know nothing was sent.

@@ -883,6 +883,29 @@ class TaxIdentifier(BaseModel):
             )
         return True, ""
 
+    # --- Greece ---
+
+    @staticmethod
+    def validate_gr_afm(identifier: str) -> tuple[bool, str]:
+        """Validate the shape of a Greek tax registration number (AFM).
+
+        Checks 9 digits only, the shape AADE's myDATA API uses (including its
+        ``000000000`` placeholder). No check digit is verified.
+
+        ``[NEED: official AFM format and check-digit source]`` before this
+        validator asserts anything beyond the length and the digits.
+
+        Args:
+            identifier: Raw AFM. Surrounding whitespace is stripped. A country
+                prefix (``EL``) is not accepted.
+
+        Returns:
+            ``(True, "")`` on success, ``(False, error_message)`` on failure.
+        """
+        if not re.fullmatch(r"[0-9]{9}", identifier.strip()):
+            return False, "AFM must be exactly 9 digits, without a country prefix."
+        return True, ""
+
 
 class PartyAddress(BaseModel):
     """Postal address of a party's registered office.

@@ -877,6 +877,7 @@ class BaseEInvoicingClient:
         json: Any | None = None,
         data: dict[str, Any] | None = None,
         files: dict[str, Any] | None = None,
+        content: bytes | None = None,
         headers: dict[str, str] | None = None,
         retry_on_401: bool = True,
     ) -> httpx.Response:
@@ -884,6 +885,10 @@ class BaseEInvoicingClient:
 
         ``headers`` adds request-specific headers (for example a pagination token). It
         never replaces a header the client sets itself, such as ``Authorization``.
+
+        ``content`` sends a raw body (for example an XML document). Name its media type
+        with a ``Content-Type`` entry in ``headers``. It cannot be combined with
+        ``json``, ``data`` or ``files``.
         """
         return await self._request(
             method,
@@ -892,6 +897,7 @@ class BaseEInvoicingClient:
             json=json,
             data=data,
             files=files,
+            content=content,
             headers=headers,
             retry_on_401=retry_on_401,
         )
@@ -905,6 +911,7 @@ class BaseEInvoicingClient:
         json: Any | None = None,
         data: dict[str, Any] | None = None,
         files: dict[str, Any] | None = None,
+        content: bytes | None = None,
         headers: dict[str, str] | None = None,
         retry_on_401: bool = True,
     ) -> httpx.Response:
@@ -916,6 +923,8 @@ class BaseEInvoicingClient:
         - Error body parsing is delegated to _parse_error_body(), which
           subclasses can override for platform-specific error schemas.
         """
+        if content is not None and (json is not None or data is not None or files is not None):
+            raise ValueError("content cannot be combined with json, data or files")
         url = f"{self._base_url}{path}"
         client = await self._get_client()
 
@@ -938,6 +947,7 @@ class BaseEInvoicingClient:
                 json=json,
                 data=data,
                 files=files,
+                content=content,
             )
 
             if response.status_code == 401 and retry_on_401:
@@ -950,6 +960,7 @@ class BaseEInvoicingClient:
                     json=json,
                     data=data,
                     files=files,
+                    content=content,
                     headers=headers,
                     retry_on_401=False,
                 )
