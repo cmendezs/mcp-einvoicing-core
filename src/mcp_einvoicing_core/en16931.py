@@ -81,7 +81,7 @@ import base64
 import binascii
 from datetime import date, time
 from decimal import Decimal
-from typing import Annotated, ClassVar
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -647,13 +647,88 @@ class EN16931ExtendedInvoice(EN16931Invoice):
         return self
 
 
+class EN16931DeliveryAddress(BaseModel):
+    """Deliver-to address (BG-15). Only the country code is required (BR-57)."""
+
+    line_one: str | None = Field(None, description="Deliver-to address line 1 (BT-75)")
+    line_two: str | None = Field(None, description="Deliver-to address line 2 (BT-76)")
+    line_three: str | None = Field(None, description="Deliver-to address line 3 (BT-165)")
+    city: str | None = Field(None, description="Deliver-to city (BT-77)")
+    postcode: str | None = Field(None, description="Deliver-to post code (BT-78)")
+    region: str | None = Field(None, description="Deliver-to country subdivision (BT-79)")
+    country_subentity_code: str | None = Field(None, description="cbc:CountrySubentityCode")
+    country_code: str = Field(
+        ..., min_length=2, max_length=2, description="Deliver-to country code (BT-80)"
+    )
+
+
+class EN16931Delivery(BaseModel):
+    """``cac:Delivery`` beyond the delivery date, which stays in ``delivery_date`` (BT-72)."""
+
+    party_name: str | None = Field(None, description="Deliver-to party name (BT-70)")
+    location_id: str | None = Field(None, description="Deliver-to location identifier (BT-71)")
+    location_scheme_id: str | None = Field(None, description="schemeID of location_id")
+    address: EN16931DeliveryAddress | None = Field(None, description="Deliver-to address (BG-15)")
+    terms_id: str | None = Field(
+        None, description="cac:DeliveryTerms/cbc:ID, for example an Incoterms code"
+    )
+    terms_scheme_id: str | None = Field(None, description="schemeID of terms_id")
+    shipment_id: str | None = Field(None, description="cac:Shipment/cbc:ID")
+    shipment_delivery_date: date | None = Field(
+        None, description="cac:Shipment/cac:Delivery/cbc:ActualDeliveryDate"
+    )
+
+    @model_validator(mode="after")
+    def _check_dependencies(self) -> EN16931Delivery:
+        for field, needed in (
+            ("location_scheme_id", "location_id"),
+            ("terms_scheme_id", "terms_id"),
+            ("shipment_delivery_date", "shipment_id"),
+        ):
+            if getattr(self, field) is not None and not getattr(self, needed):
+                raise ValueError(f"{field} needs {needed}.")
+        return self
+
+
+class EN16931PintAllowanceCharge(EN16931AllowanceCharge):
+    """Document level allowance or charge with its own VAT exemption reason."""
+
+    exemption_reason_code: str | None = Field(
+        None, description="cac:TaxCategory/cbc:TaxExemptionReasonCode"
+    )
+    exemption_reason: str | None = Field(None, description="cac:TaxCategory/cbc:TaxExemptionReason")
+
+
+class EN16931PintAttachment(EN16931Attachment):
+    """Supporting document with the UUID of the document referred to."""
+
+    uuid: str | None = Field(None, description="cac:AdditionalDocumentReference/cbc:UUID")
+
+
+class EN16931PintLineItem(EN16931ExtendedLineItem):
+    """Invoice line with origin country and line period."""
+
+    origin_country_code: str | None = Field(
+        None, min_length=2, max_length=2, description="Item country of origin (BT-159)"
+    )
+    period_start: date | None = Field(None, description="Invoice line period start (BT-134)")
+    period_end: date | None = Field(None, description="Invoice line period end (BT-135)")
+
+    @model_validator(mode="after")
+    def _check_period(self) -> EN16931PintLineItem:
+        if self.period_start and self.period_end and self.period_end < self.period_start:
+            raise ValueError("BR-30: period_end is before period_start.")
+        return self
+
+
 class EN16931PintInvoice(EN16931ExtendedInvoice):
     """``EN16931ExtendedInvoice`` with the further fields the PINT profiles use.
 
     Kept apart so that ``EN16931ExtendedInvoice``, and every package built on it,
     keeps its fields. ``EN16931ExtendedUBLSerializer`` writes these fields, and
     ``EN16931ExtendedUBLParser`` reads them when ``_invoice_model`` is this class
-    or a subclass of it.
+    or a subclass of it. The delivery, preceding invoice, line and allowance
+    fields are read only when the parser also sets ``_read_pint_details``.
     """
 
     seller: EN16931ExtendedParty = Field(..., description="Seller / supplier (BG-4)")
@@ -673,3 +748,45 @@ class EN16931PintInvoice(EN16931ExtendedInvoice):
             "cac:TaxExchangeRate/cbc:CalculationRate"
         ),
     )
+    preceding_invoice_uuid: str | None = Field(
+        None, description="UUID of the preceding invoice, InvoiceDocumentReference/cbc:UUID"
+    )
+    preceding_invoice_status_code: str | None = Field(
+        None,
+        description=(
+            "cbc:DocumentStatusCode of the preceding invoice reference, for example the "
+            "Oman credit note reason code (BTOM-032)"
+        ),
+    )
+    delivery: EN16931Delivery | None = Field(None, description="Delivery details (BG-13)")
+    line_items: list[EN16931PintLineItem] = Field(  # type: ignore[assignment]
+        default_factory=list, description="Invoice lines (BG-25)"
+    )
+    allowances_charges: list[EN16931PintAllowanceCharge] = Field(  # type: ignore[assignment]
+        default_factory=list, description="Document level allowances and charges (BG-20 / BG-21)"
+    )
+    attachments: list[EN16931PintAttachment] = Field(  # type: ignore[assignment]
+        default_factory=list, description="Supporting documents (BG-24)"
+    )
+
+    @field_validator("line_items", "allowances_charges", "attachments", mode="before")
+    @classmethod
+    def _accept_parent_instances(cls, value: Any) -> Any:
+        """Accept instances of the parent classes, which have fewer fields."""
+        own = (EN16931PintLineItem, EN16931PintAllowanceCharge, EN16931PintAttachment)
+        if not isinstance(value, list):
+            return value
+        return [
+            item.model_dump() if isinstance(item, BaseModel) and not isinstance(item, own) else item
+            for item in value
+        ]
+
+    @model_validator(mode="after")
+    def _check_preceding(self) -> EN16931PintInvoice:
+        extra = self.preceding_invoice_uuid or self.preceding_invoice_status_code
+        if extra and not self.preceding_invoice_reference:
+            raise ValueError(
+                "preceding_invoice_uuid and preceding_invoice_status_code need "
+                "preceding_invoice_reference."
+            )
+        return self

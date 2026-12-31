@@ -150,3 +150,8 @@ resolved_in = "1.44.0"
 description = "No party identifier (BT-29 / BT-46) on EN16931Party. Only EN16931ExtendedParty has it, in UBL; CII neither writes nor reads it."
 resolved = true
 resolved_in = "1.44.1"
+
+[gap."core.en16931.pint_delivery_and_line_fields"]
+description = "EN16931PintInvoice had no delivery address, terms or shipment, preceding invoice UUID or status, line period, origin country, attachment UUID or allowance exemption reason, and no hooks to add line elements."
+resolved = true
+resolved_in = "1.44.2"

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.44.2] - 2026-12-31
+
+The same invoice gives the same XML as with 1.44.1. All new fields are on `EN16931PintInvoice` and its own classes.
+
+### Added
+- `EN16931PintInvoice.delivery` (`EN16931Delivery`): deliver-to party name, location identifier and address (BT-70, BT-71, BG-15, with `EN16931DeliveryAddress`), delivery terms and shipment.
+- `EN16931PintInvoice.preceding_invoice_uuid` and `preceding_invoice_status_code`.
+- `EN16931PintLineItem`: `origin_country_code` (BT-159), `period_start` and `period_end` (BT-134 / BT-135).
+- `EN16931PintAllowanceCharge`: `exemption_reason_code` and `exemption_reason` of a document level allowance or charge.
+- `EN16931PintAttachment.uuid`.
+- `EN16931ExtendedUBLSerializer._complete_line` and `_add_to_item`, for a subclass that adds line elements.
+- `EN16931ExtendedUBLParser._read_pint_details` (off by default) to read the fields above, with the `_read_pint_line` and `_read_pint_invoice` hooks.
+
+### Changed
+- `EN16931PintInvoice.line_items`, `allowances_charges` and `attachments` use the classes above. Instances of the parent classes are still accepted.
+- The UBL writer places `AdditionalItemIdentification`, `ItemSpecificationDocumentReference` and `OriginCountry` in schema order inside `cac:Item`.
+
 ## [1.44.1] - 2026-12-31
 
 An invoice with no party identifiers gives the same XML as with 1.44.0. Party identifiers that 1.44.0 left out of the XML are now written (see Changed).

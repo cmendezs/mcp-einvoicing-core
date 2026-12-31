@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.44.2] - 2026-12-31
+
+- Adds delivery, line period, origin country, preceding invoice UUID and status, attachment UUID and allowance exemption reason fields to `EN16931PintInvoice` in UBL. The same invoice gives the same XML.
+
 ### [1.44.1] - 2026-12-31
 
 - Adds `EN16931Party.identifiers` (BT-29 / BT-46), written and read in UBL and CII. An invoice with no identifiers gives the same XML.

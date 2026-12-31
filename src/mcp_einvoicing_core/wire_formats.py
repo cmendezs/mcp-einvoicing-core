@@ -43,6 +43,7 @@ from mcp_einvoicing_core.en16931 import (
     EN16931Address,
     EN16931AllowanceCharge,
     EN16931Attachment,
+    EN16931Delivery,
     EN16931ExtendedAddress,
     EN16931ExtendedInvoice,
     EN16931ExtendedLineItem,
@@ -52,7 +53,10 @@ from mcp_einvoicing_core.en16931 import (
     EN16931Party,
     EN16931PartyIdentifier,
     EN16931PaymentMeans,
+    EN16931PintAllowanceCharge,
+    EN16931PintAttachment,
     EN16931PintInvoice,
+    EN16931PintLineItem,
     EN16931SellerContact,
     EN16931Tax,
 )
@@ -1836,7 +1840,14 @@ _ADDRESS_ORDER = (
 )  # fmt: skip
 _ITEM_ORDER = (
     "Description", "Name", "BuyersItemIdentification", "SellersItemIdentification",
-    "StandardItemIdentification", "CommodityClassification", "ClassifiedTaxCategory",
+    "StandardItemIdentification", "AdditionalItemIdentification",
+    "ItemSpecificationDocumentReference", "OriginCountry", "CommodityClassification",
+    "ClassifiedTaxCategory",
+)  # fmt: skip
+_LINE_ORDER = (
+    "ID", "InvoicedQuantity", "CreditedQuantity", "LineExtensionAmount", "AccountingCost",
+    "InvoicePeriod", "OrderLineReference", "DocumentReference", "AllowanceCharge", "Item",
+    "Price", "ItemPriceExtension",
 )  # fmt: skip
 
 
@@ -1869,7 +1880,9 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
     as the UBL schema requires.
 
     Country subclasses override ``_get_ubl_extensions`` to build their own
-    extension elements.
+    extension elements, ``_complete_line`` to add line elements (with
+    ``_add_to_item`` for those inside ``cac:Item``) and ``_build_party`` to add
+    party elements.
     """
 
     def _get_ubl_extensions(self, invoice: EN16931ExtendedInvoice) -> list[etree._Element]:
@@ -1940,7 +1953,110 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
             add(self._build_tax_representative(invoice.tax_representative))
 
         self._complete_lines(root, invoice)
+        lines = root.findall(_q(_CAC, "InvoiceLine")) or root.findall(_q(_CAC, "CreditNoteLine"))
+        for element, line in zip(lines, invoice.line_items, strict=True):
+            self._complete_line(element, line, invoice)
+        if isinstance(invoice, EN16931PintInvoice):
+            self._complete_preceding_reference(root, invoice)
+            if invoice.delivery is not None:
+                delivery = root.find(_q(_CAC, "Delivery"))
+                if delivery is None:
+                    delivery = _new(_CAC, "Delivery")
+                    add(delivery)
+                self._complete_delivery(delivery, invoice.delivery)
+                if len(delivery) == 0:
+                    root.remove(delivery)
         return root
+
+    def _complete_line(
+        self, element: etree._Element, line: EN16931LineItem, invoice: EN16931ExtendedInvoice
+    ) -> None:
+        """Add to a written line the elements of ``EN16931PintLineItem``."""
+        if not isinstance(line, EN16931PintLineItem):
+            return
+        if line.period_start or line.period_end:
+            period = _new(_CAC, "InvoicePeriod")
+            if line.period_start:
+                _sub(period, _CBC, "StartDate", _date_ubl(line.period_start))
+            if line.period_end:
+                _sub(period, _CBC, "EndDate", _date_ubl(line.period_end))
+            _insert_in_order(element, period, _LINE_ORDER)
+        if line.origin_country_code:
+            country = _new(_CAC, "OriginCountry")
+            _sub(country, _CBC, "IdentificationCode", line.origin_country_code.upper())
+            self._add_to_item(element, country)
+
+    @staticmethod
+    def _add_to_item(line_element: etree._Element, element: etree._Element) -> None:
+        """Place *element* in the ``cac:Item`` of a line, in schema order."""
+        item = line_element.find(_q(_CAC, "Item"))
+        if item is None:
+            raise DocumentGenerationError("The line has no cac:Item.")
+        _insert_in_order(item, element, _ITEM_ORDER)
+
+    @staticmethod
+    def _complete_preceding_reference(root: etree._Element, invoice: EN16931PintInvoice) -> None:
+        reference = root.find(
+            f"{_q(_CAC, 'BillingReference')}/{_q(_CAC, 'InvoiceDocumentReference')}"
+        )
+        if reference is None:
+            return
+        if invoice.preceding_invoice_uuid:
+            uuid = _new(_CBC, "UUID", invoice.preceding_invoice_uuid)
+            reference.insert(1, uuid)  # after cbc:ID
+        _sub_opt(reference, _CBC, "DocumentStatusCode", invoice.preceding_invoice_status_code)
+
+    def _complete_delivery(self, element: etree._Element, delivery: EN16931Delivery) -> None:
+        """Add the location, party, terms and shipment after the delivery date."""
+        address = delivery.address
+        if delivery.location_id or address is not None:
+            location = _sub(element, _CAC, "DeliveryLocation")
+            if delivery.location_id:
+                identifier = _sub(location, _CBC, "ID", delivery.location_id)
+                if delivery.location_scheme_id:
+                    identifier.set("schemeID", delivery.location_scheme_id)
+            if address is not None:
+                el = _sub(location, _CAC, "Address")
+                _sub_opt(el, _CBC, "StreetName", address.line_one)
+                _sub_opt(el, _CBC, "AdditionalStreetName", address.line_two)
+                _sub_opt(el, _CBC, "CityName", address.city)
+                _sub_opt(el, _CBC, "PostalZone", address.postcode)
+                _sub_opt(el, _CBC, "CountrySubentity", address.region)
+                _sub_opt(el, _CBC, "CountrySubentityCode", address.country_subentity_code)
+                if address.line_three:
+                    _sub(_sub(el, _CAC, "AddressLine"), _CBC, "Line", address.line_three)
+                country = _sub(el, _CAC, "Country")
+                _sub(country, _CBC, "IdentificationCode", address.country_code.upper())
+        if delivery.party_name:
+            party = _sub(element, _CAC, "DeliveryParty")
+            _sub(_sub(party, _CAC, "PartyName"), _CBC, "Name", delivery.party_name)
+        if delivery.terms_id:
+            terms = _sub(_sub(element, _CAC, "DeliveryTerms"), _CBC, "ID", delivery.terms_id)
+            if delivery.terms_scheme_id:
+                terms.set("schemeID", delivery.terms_scheme_id)
+        if delivery.shipment_id:
+            shipment = _sub(element, _CAC, "Shipment")
+            _sub(shipment, _CBC, "ID", delivery.shipment_id)
+            if delivery.shipment_delivery_date:
+                arrival = _sub(shipment, _CAC, "Delivery")
+                date_text = _date_ubl(delivery.shipment_delivery_date)
+                _sub(arrival, _CBC, "ActualDeliveryDate", date_text)
+
+    def _build_allowance_charge(
+        self, parent: etree._Element, ac: EN16931AllowanceCharge, currency: str
+    ) -> None:
+        super()._build_allowance_charge(parent, ac, currency)
+        if not isinstance(ac, EN16931PintAllowanceCharge):
+            return
+        category = parent[-1].find(_q(_CAC, "TaxCategory"))
+        assert category is not None
+        scheme = category[-1]
+        for tag, value in (
+            ("TaxExemptionReasonCode", ac.exemption_reason_code),
+            ("TaxExemptionReason", ac.exemption_reason),
+        ):
+            if value:
+                scheme.addprevious(_new(_CBC, tag, value))
 
     @staticmethod
     def _build_exchange_rate(invoice: EN16931Invoice, rate: Decimal) -> etree._Element:
@@ -1971,6 +2087,8 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
     def _build_attachment(attachment: EN16931Attachment) -> etree._Element:
         reference = _new(_CAC, "AdditionalDocumentReference")
         _sub(reference, _CBC, "ID", attachment.id)
+        if isinstance(attachment, EN16931PintAttachment):
+            _sub_opt(reference, _CBC, "UUID", attachment.uuid)
         _sub_opt(reference, _CBC, "DocumentTypeCode", attachment.document_type_code)
         _sub_opt(reference, _CBC, "DocumentDescription", attachment.description)
         if attachment.content_base64 is not None or attachment.external_uri:
@@ -2022,10 +2140,20 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
 class EN16931ExtendedUBLParser(EN16931UBLParser):
     """UBL 2.1 parser that returns an :class:`EN16931ExtendedInvoice`.
 
-    A country parser sets ``_invoice_model`` to its own subclass.
+    A country parser sets ``_invoice_model`` to its own subclass. With
+    ``_read_pint_details`` as well, and a model that extends
+    ``EN16931PintInvoice``, it reads the delivery, line period, origin country,
+    preceding invoice UUID and status, document UUID and allowance exemption
+    reason fields. It is off by default because a subclass may already read some
+    of these elements into fields of its own. Override ``_read_pint_line`` or
+    ``_read_pint_invoice`` to fill further fields.
     """
 
     _invoice_model: type[EN16931ExtendedInvoice] = EN16931ExtendedInvoice
+    _read_pint_details: bool = False
+
+    def _reads_pint_details(self) -> bool:
+        return self._read_pint_details and issubclass(self._invoice_model, EN16931PintInvoice)
 
     def parse(self, xml_bytes: bytes) -> EN16931ExtendedInvoice:
         return self._extract(safe_fromstring(xml_bytes))
@@ -2044,6 +2172,78 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
             value = (address.findtext(path, namespaces=ns) or "").strip()
             if value:
                 data["address"][field] = value
+
+    def _read_pint_line(self, data: dict[str, Any], line: etree._Element) -> None:
+        """Add to *data* the fields of ``EN16931PintLineItem`` that the XML holds."""
+        if not self._reads_pint_details():
+            return
+        ns = {"cbc": _CBC, "cac": _CAC}
+        for field, path in (
+            ("period_start", "cac:InvoicePeriod/cbc:StartDate"),
+            ("period_end", "cac:InvoicePeriod/cbc:EndDate"),
+            ("origin_country_code", "cac:Item/cac:OriginCountry/cbc:IdentificationCode"),
+        ):
+            value = (line.findtext(path, namespaces=ns) or "").strip()
+            if value:
+                data[field] = value
+
+    def _read_pint_invoice(self, data: dict[str, Any], root: etree._Element) -> None:
+        """Add to *data* the document level fields of ``EN16931PintInvoice``."""
+        if not self._reads_pint_details():
+            return
+        ns = {"cbc": _CBC, "cac": _CAC}
+
+        def text(element: etree._Element, path: str) -> str | None:
+            return (element.findtext(path, namespaces=ns) or "").strip() or None
+
+        def scheme(path: str) -> str | None:
+            found = root.find(path, ns)
+            return found.get("schemeID") if found is not None else None
+
+        reference = "cac:BillingReference/cac:InvoiceDocumentReference"
+        data["preceding_invoice_uuid"] = text(root, f"{reference}/cbc:UUID")
+        data["preceding_invoice_status_code"] = text(root, f"{reference}/cbc:DocumentStatusCode")
+
+        element = root.find("cac:Delivery", ns)
+        if element is not None:
+            address = None
+            found = element.find("cac:DeliveryLocation/cac:Address", ns)
+            if found is not None:
+                address = {
+                    field: text(found, path)
+                    for field, path in (
+                        ("line_one", "cbc:StreetName"),
+                        ("line_two", "cbc:AdditionalStreetName"),
+                        ("line_three", "cac:AddressLine/cbc:Line"),
+                        ("city", "cbc:CityName"),
+                        ("postcode", "cbc:PostalZone"),
+                        ("region", "cbc:CountrySubentity"),
+                        ("country_subentity_code", "cbc:CountrySubentityCode"),
+                        ("country_code", "cac:Country/cbc:IdentificationCode"),
+                    )
+                }
+            delivery = {
+                "party_name": text(element, "cac:DeliveryParty/cac:PartyName/cbc:Name"),
+                "location_id": text(element, "cac:DeliveryLocation/cbc:ID"),
+                "location_scheme_id": scheme("cac:Delivery/cac:DeliveryLocation/cbc:ID"),
+                "address": address,
+                "terms_id": text(element, "cac:DeliveryTerms/cbc:ID"),
+                "terms_scheme_id": scheme("cac:Delivery/cac:DeliveryTerms/cbc:ID"),
+                "shipment_id": text(element, "cac:Shipment/cbc:ID"),
+                "shipment_delivery_date": text(
+                    element, "cac:Shipment/cac:Delivery/cbc:ActualDeliveryDate"
+                ),
+            }
+            if any(delivery.values()):
+                data["delivery"] = delivery
+
+        for charge, found in zip(
+            data["allowances_charges"], root.findall("cac:AllowanceCharge", ns), strict=True
+        ):
+            charge["exemption_reason_code"] = text(
+                found, "cac:TaxCategory/cbc:TaxExemptionReasonCode"
+            )
+            charge["exemption_reason"] = text(found, "cac:TaxCategory/cbc:TaxExemptionReason")
 
     def _extract(self, root: etree._Element) -> EN16931ExtendedInvoice:
         base = super()._extract(root)
@@ -2085,6 +2285,8 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
                 }
             )
 
+        pint = self._reads_pint_details()
+        attachment_model = EN16931PintAttachment if pint else EN16931Attachment
         attachments = []
         for reference in root.findall("cac:AdditionalDocumentReference", ns):
             # In a credit note, type 50 without a file is the project reference (BT-11).
@@ -2096,7 +2298,8 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
                 continue
             binary = reference.find("cac:Attachment/cbc:EmbeddedDocumentBinaryObject", ns)
             attachments.append(
-                EN16931Attachment(
+                attachment_model(
+                    **({"uuid": text(reference, "cbc:UUID")} if pint else {}),
                     id=text(reference, "cbc:ID") or "",
                     description=text(reference, "cbc:DocumentDescription"),
                     document_type_code=text(reference, "cbc:DocumentTypeCode"),
@@ -2148,28 +2351,30 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
             type_code = root.find("cbc:CreditNoteTypeCode", ns)
         rate = text(root, "cac:TaxExchangeRate/cbc:CalculationRate")
 
-        return self._invoice_model.model_validate(
-            {
-                **base.model_dump(exclude={"line_items", "seller", "buyer"}),
-                **parties,
-                "document_uuid": text(root, "cbc:UUID"),
-                "invoice_type_code_name": (
-                    type_code.get("name") if type_code is not None else None
-                ),
-                "exchange_rate": Decimal(rate) if rate else None,
-                "line_items": [line.model_dump() for line in lines],
-                "issue_time": time.fromisoformat(issue_time) if issue_time else None,
-                "copy_indicator": copy in ("true", "1") if copy else None,
-                "note": notes[0] if notes else None,
-                "additional_notes": notes[1:],
-                "tax_point_date_code": text(root, "cac:InvoicePeriod/cbc:DescriptionCode"),
-                "seller_additional_legal_info": text(
-                    root,
-                    "cac:AccountingSupplierParty/cac:Party/cac:PartyLegalEntity/cbc:CompanyLegalForm",
-                ),
-                "seller_contact": contact,
-                "tax_representative": representative,
-                "attachments": attachments,
-                "ubl_extensions": extensions,
-            }
-        )
+        line_data = [line.model_dump() for line in lines]
+        for data_line, element in zip(line_data, root.findall(line_tag, ns), strict=True):
+            self._read_pint_line(data_line, element)
+
+        fields: dict[str, Any] = {
+            **base.model_dump(exclude={"line_items", "seller", "buyer"}),
+            **parties,
+            "document_uuid": text(root, "cbc:UUID"),
+            "invoice_type_code_name": (type_code.get("name") if type_code is not None else None),
+            "exchange_rate": Decimal(rate) if rate else None,
+            "line_items": line_data,
+            "issue_time": time.fromisoformat(issue_time) if issue_time else None,
+            "copy_indicator": copy in ("true", "1") if copy else None,
+            "note": notes[0] if notes else None,
+            "additional_notes": notes[1:],
+            "tax_point_date_code": text(root, "cac:InvoicePeriod/cbc:DescriptionCode"),
+            "seller_additional_legal_info": text(
+                root,
+                "cac:AccountingSupplierParty/cac:Party/cac:PartyLegalEntity/cbc:CompanyLegalForm",
+            ),
+            "seller_contact": contact,
+            "tax_representative": representative,
+            "attachments": attachments,
+            "ubl_extensions": extensions,
+        }
+        self._read_pint_invoice(fields, root)
+        return self._invoice_model.model_validate(fields)
