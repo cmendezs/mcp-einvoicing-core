@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.44.0] - 2026-12-31
+
+Existing serialisers write the same XML for the same invoice. Every change to the output is opt-in. A parsed document now keeps its legal registration identifier, so writing it again includes it.
+
+### Added
+- UBL serialiser settings for a subclass: decimals of line amounts, document level allowances and charges, and totals (`_line_amount_decimals`, `_allowance_amount_decimals`, `_total_amount_decimals`); type codes written as a `CreditNote` (`_credit_note_type_codes`, for example to add 261); VAT categories written without a rate (`_categories_without_rate` for lines and the VAT breakdown, `_allowance_categories_without_rate` for allowances and charges, for example to add `E`, which PINT AE and PINT OM require and EN 16931 rule BR-E-05 does not allow); `_omit_zero_prepaid_amount`.
+- `EN16931PintInvoice`, a subclass of `EN16931ExtendedInvoice`: `invoice_type_code_name` (the `name` attribute of the type code), `exchange_rate` (`cac:TaxExchangeRate`) and the two party types below for `seller` and `buyer`. `EN16931ExtendedInvoice` keeps its fields.
+- `EN16931ExtendedParty`, `EN16931ExtendedAddress` and `EN16931PartyIdentifier`: party identifiers with `schemeName` or `schemeID` (BT-29 / BT-46), a third address line (BT-162 / BT-163) and `CountrySubentityCode`.
+- `TaxIdentifier.validate_om_vatin`.
+- `EN16931Party.legal_registration_id` and `legal_registration_id_scheme` (BT-30 / BT-47), written and read in UBL (`PartyLegalEntity/CompanyID`) and CII (`SpecifiedLegalOrganization/ID`). Nothing is added when unset. A serialiser that overrides `_get_party_legal_entity_company_id` keeps precedence.
+
+### Changed
+- `EN16931UBLParser` and `EN16931CIIParser` read the legal registration identifier, which they ignored.
+- `EN16931ExtendedUBLParser` reads `cbc:UUID` (`document_uuid`), which it ignored. It reads the new fields when its `_invoice_model` is `EN16931PintInvoice` or a subclass.
+
 ## [1.43.1] - 2026-12-31
 
 ### Fixed

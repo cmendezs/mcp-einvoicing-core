@@ -70,13 +70,17 @@ from mcp_einvoicing_core.en16931 import (
     EN16931Address,
     EN16931AllowanceCharge,
     EN16931Attachment,
+    EN16931ExtendedAddress,
     EN16931ExtendedInvoice,
     EN16931ExtendedLineItem,
+    EN16931ExtendedParty,
     EN16931Invoice,
     EN16931ItemClassification,
     EN16931LineItem,
     EN16931Party,
+    EN16931PartyIdentifier,
     EN16931PaymentMeans,
+    EN16931PintInvoice,
     EN16931SellerContact,
     EN16931Tax,
 )
@@ -274,7 +278,7 @@ from mcp_einvoicing_core.xml_utils import (
     xml_optional,
 )
 
-__version__ = "1.43.1"
+__version__ = "1.44.0"
 
 __all__ = [
     # Archive provider
@@ -331,8 +335,12 @@ __all__ = [
     "EN16931PaymentMeans",
     "EN16931Invoice",
     # Optional EN 16931 / UBL fields
+    "EN16931ExtendedAddress",
     "EN16931ExtendedInvoice",
     "EN16931ExtendedLineItem",
+    "EN16931ExtendedParty",
+    "EN16931PintInvoice",
+    "EN16931PartyIdentifier",
     "EN16931ItemClassification",
     "EN16931Attachment",
     "EN16931SellerContact",

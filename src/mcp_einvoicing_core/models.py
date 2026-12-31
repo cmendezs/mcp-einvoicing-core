@@ -953,6 +953,26 @@ class TaxIdentifier(BaseModel):
             return False, "OIB check digit does not match."
         return True, ""
 
+    # --- Oman ---
+
+    @staticmethod
+    def validate_om_vatin(identifier: str) -> tuple[bool, str]:
+        """Validate the format of an Omani VAT identification number (VATIN).
+
+        ``OM`` followed by 10 digits. No check digit is defined, so none is
+        verified.
+
+        Args:
+            identifier: Raw VATIN with its ``OM`` prefix. Surrounding
+                whitespace is stripped.
+
+        Returns:
+            ``(True, "")`` on success, ``(False, error_message)`` on failure.
+        """
+        if not re.fullmatch(r"OM[0-9]{10}", identifier.strip()):
+            return False, "VATIN must be 'OM' followed by exactly 10 digits."
+        return True, ""
+
     # --- Romania ---
 
     @staticmethod

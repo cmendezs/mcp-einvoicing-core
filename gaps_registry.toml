@@ -115,3 +115,38 @@ resolved_in = "1.42.2"
 description = "EN16931CIISerializer output did not follow the CII D16B schema: elements were out of order or in the wrong group, and EN16931CIIParser read the same wrong places."
 resolved = true
 resolved_in = "1.42.3"
+
+[gap."core.wire_formats.amount_decimals"]
+description = "UBL amounts were always written with 2 decimals."
+resolved = true
+resolved_in = "1.44.0"
+
+[gap."core.wire_formats.self_billed_credit_note"]
+description = "Type 261 could not be written under a CreditNote root."
+resolved = true
+resolved_in = "1.44.0"
+
+[gap."core.wire_formats.category_e_rate"]
+description = "A VAT rate was always written for category E, which PINT AE and PINT OM forbid. A subclass opts out."
+resolved = true
+resolved_in = "1.44.0"
+
+[gap."core.wire_formats.pint_party_and_header_fields"]
+description = "No type code name, third address line, CountrySubentityCode, party identifier with schemeName or exchange rate."
+resolved = true
+resolved_in = "1.44.0"
+
+[gap."core.tax_id.om_vatin"]
+description = "No Omani VATIN format check."
+resolved = true
+resolved_in = "1.44.0"
+
+[gap."core.en16931.party_legal_registration_id"]
+description = "No legal registration identifier (BT-30 / BT-47) on parties, in the writers or the parsers."
+resolved = true
+resolved_in = "1.44.0"
+
+[gap."core.en16931.party_legal_identifiers"]
+description = "No party identifier (BT-29 / BT-46) on EN16931Party. Only EN16931ExtendedParty has it, in UBL; CII neither writes nor reads it."
+resolved = false
+resolved_in = ""

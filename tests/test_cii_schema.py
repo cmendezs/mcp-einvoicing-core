@@ -61,6 +61,8 @@ def full_party(name: str) -> EN16931Party:
         contact_name="A. Person",
         contact_phone="+49 30 1",
         contact_email="a@example.com",
+        legal_registration_id="123456789",
+        legal_registration_id_scheme="0002",
     )
 
 

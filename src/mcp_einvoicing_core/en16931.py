@@ -45,17 +45,19 @@ module (verify against Table 2 before assuming a field exists):
     accounting ref at document level -- BT-133, the line-level equivalent, IS
     modeled), BT-21 (note subject code)
   - BT-28 / BT-45 (seller / buyer trading name), BT-29 / BT-46 (seller / buyer
-    general identifier), BT-30 / BT-47 (seller / buyer legal registration ID),
-    BT-32 (seller tax identifier, non-VAT), BT-33 (seller additional legal
-    info) -- EN16931Party only carries `name` (BT-27/44) and `vat_id`
-    (BT-31/48) as identifiers
+    general identifier; only EN16931ExtendedParty has it, and only the extended
+    UBL classes write and read it), BT-32 (seller tax identifier, non-VAT),
+    BT-33 (seller additional legal info) -- EN16931Party carries `name`
+    (BT-27/44), `vat_id` (BT-31/48) and `legal_registration_id` (BT-30/47) as
+    identifiers
   - BT-127 (line note), BT-128 (line object identifier), BT-132 (line PO
     reference)
   - BT-147 / BT-148 (item price discount / gross price -- only the net price
     BT-146 is modeled), BT-150 (base-quantity unit code), BT-158 (item
     classification identifier), BT-159 (item country of origin)
   - BT-162 / BT-163 / BT-164 / BT-165 (address line 3, for seller / buyer /
-    tax representative / delivery addresses -- only lines 1-2 are modeled)
+    tax representative / delivery addresses). EN16931ExtendedAddress adds it
+    for the seller and the buyer
   - BG-10 / BG-11 / BG-12 (payee, seller tax representative + address) --
     entirely absent, no payee or tax-representative fields anywhere in this
     module
@@ -126,6 +128,7 @@ class EN16931Party(BaseModel):
     compliant formats.  Country packages add national fields by subclassing.
 
     vat_id:                 BT-31 / BT-48 — VAT registration number (e.g. DE123456789)
+    legal_registration_id:  BT-30 / BT-47 — legal registration identifier (e.g. a SIREN)
     electronic_address:     BT-34 / BT-49 — EAS-registered endpoint identifier
     electronic_address_scheme: EAS scheme code (e.g. "0088" GLN, "0204" Leitweg-ID)
     """
@@ -142,6 +145,23 @@ class EN16931Party(BaseModel):
     contact_name: str | None = Field(None, description="Contact person name (BT-41 / BT-56)")
     contact_phone: str | None = Field(None, description="Contact phone (BT-42 / BT-57)")
     contact_email: str | None = Field(None, description="Contact email (BT-43 / BT-58)")
+    legal_registration_id: str | None = Field(
+        None, min_length=1, description="Legal registration identifier (BT-30 / BT-47)"
+    )
+    legal_registration_id_scheme: str | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "ISO 6523 ICD code of legal_registration_id, for example '0002' for a SIREN "
+            "(BT-30-1 / BT-47-1)"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_legal_registration_scheme(self) -> EN16931Party:
+        if self.legal_registration_id_scheme and not self.legal_registration_id:
+            raise ValueError("legal_registration_id_scheme needs legal_registration_id.")
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -547,6 +567,38 @@ class EN16931SellerContact(BaseModel):
     name: str | None = Field(None, description="Contact name")
 
 
+class EN16931PartyIdentifier(BaseModel):
+    """Party identifier (BT-29 / BT-46), ``cac:PartyIdentification/cbc:ID``."""
+
+    id: str = Field(..., min_length=1, description="Identifier (BT-29 / BT-46)")
+    scheme_id: str | None = Field(None, description="ISO 6523 ICD code, written as schemeID")
+    scheme_name: str | None = Field(
+        None,
+        description="Scheme written as schemeName, for example 'CR' in Oman (BTOM-015 / BTOM-018)",
+    )
+
+
+class EN16931ExtendedAddress(EN16931Address):
+    """Postal address with a third line and a subdivision code."""
+
+    line_three: str | None = Field(
+        None, description="Address line 3 (BT-162 / BT-163), cac:AddressLine/cbc:Line"
+    )
+    country_subentity_code: str | None = Field(
+        None,
+        description="cbc:CountrySubentityCode. `region` (BT-39 / BT-54) is cbc:CountrySubentity",
+    )
+
+
+class EN16931ExtendedParty(EN16931Party):
+    """Trading party with identifiers and the extended address."""
+
+    address: EN16931ExtendedAddress
+    identifiers: list[EN16931PartyIdentifier] = Field(
+        default_factory=list, description="Seller or buyer identifiers (BT-29 / BT-46)"
+    )
+
+
 class EN16931ExtendedLineItem(EN16931LineItem):
     """Invoice line with item classifications."""
 
@@ -589,3 +641,31 @@ class EN16931ExtendedInvoice(EN16931Invoice):
         if self.additional_notes and not self.note:
             raise ValueError("additional_notes needs note: put the first note there.")
         return self
+
+
+class EN16931PintInvoice(EN16931ExtendedInvoice):
+    """``EN16931ExtendedInvoice`` with the further fields the PINT profiles use.
+
+    Kept apart so that ``EN16931ExtendedInvoice``, and every package built on it,
+    keeps its fields. ``EN16931ExtendedUBLSerializer`` writes these fields, and
+    ``EN16931ExtendedUBLParser`` reads them when ``_invoice_model`` is this class
+    or a subclass of it.
+    """
+
+    seller: EN16931ExtendedParty = Field(..., description="Seller / supplier (BG-4)")
+    buyer: EN16931ExtendedParty = Field(..., description="Buyer / customer (BG-7)")
+    invoice_type_code_name: str | None = Field(
+        None,
+        description=(
+            "name attribute of cbc:InvoiceTypeCode or cbc:CreditNoteTypeCode, for example "
+            "the Oman transaction type (BTOM-001)"
+        ),
+    )
+    exchange_rate: Decimal | None = Field(
+        None,
+        gt=Decimal("0"),
+        description=(
+            "Rate from the invoice currency (BT-5) to the VAT accounting currency (BT-6), "
+            "cac:TaxExchangeRate/cbc:CalculationRate"
+        ),
+    )

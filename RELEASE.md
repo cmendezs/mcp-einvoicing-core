@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.44.0] - 2026-12-31
+
+- Adds opt-in UBL settings (amount decimals, credit note type codes, VAT categories without a rate) and an `EN16931PintInvoice` model (type code name, exchange rate, party identifiers, third address line, subdivision code), and `TaxIdentifier.validate_om_vatin`, and the legal registration identifier of parties (BT-30 / BT-47) in UBL and CII. The same invoice gives the same XML.
+
 ### [1.43.1] - 2026-12-31
 
 - Schematron `<report>` rules are now read. Documents that break one now fail validation (a report with no `flag` or severity `role` counts as an error).

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from datetime import date, time
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
+from typing import Any
 
 from lxml import etree
 
@@ -42,13 +43,16 @@ from mcp_einvoicing_core.en16931 import (
     EN16931Address,
     EN16931AllowanceCharge,
     EN16931Attachment,
+    EN16931ExtendedAddress,
     EN16931ExtendedInvoice,
     EN16931ExtendedLineItem,
+    EN16931ExtendedParty,
     EN16931Invoice,
     EN16931ItemClassification,
     EN16931LineItem,
     EN16931Party,
     EN16931PaymentMeans,
+    EN16931PintInvoice,
     EN16931SellerContact,
     EN16931Tax,
 )
@@ -106,12 +110,12 @@ def _sub_opt(parent: etree._Element, ns: str, local: str, text: str | None) -> N
         _sub(parent, ns, local, text)
 
 
-def _fmt(value: Decimal, rounding: str = ROUND_HALF_UP) -> str:
-    return format_amount(value, rounding_mode=rounding)
+def _fmt(value: Decimal, rounding: str = ROUND_HALF_UP, decimals: int = 2) -> str:
+    return format_amount(value, decimals, rounding_mode=rounding)
 
 
-def _fmt_vat(value: Decimal) -> str:
-    return format_amount(value, rounding_mode=ROUND_HALF_EVEN)
+def _fmt_vat(value: Decimal, decimals: int = 2) -> str:
+    return format_amount(value, decimals, rounding_mode=ROUND_HALF_EVEN)
 
 
 def _fmt_exact(value: Decimal) -> str:
@@ -120,9 +124,20 @@ def _fmt_exact(value: Decimal) -> str:
     return f"{whole}.{decimals.rstrip('0').ljust(2, '0')}"
 
 
-def _sub_rate(parent: etree._Element, ns: str, local: str, category: str, rate: Decimal) -> None:
-    """Add a VAT rate, except for category O: BR-O-05, BR-O-06 and BR-O-07 forbid one."""
-    if category != "O":
+#: Category O has no VAT rate: BR-O-05, BR-O-06 and BR-O-07 forbid one.
+_NO_RATE: frozenset[str] = frozenset({"O"})
+
+
+def _sub_rate(
+    parent: etree._Element,
+    ns: str,
+    local: str,
+    category: str,
+    rate: Decimal,
+    without: frozenset[str] = _NO_RATE,
+) -> None:
+    """Add a VAT rate, except for the categories in *without*."""
+    if category not in without:
         _sub(parent, ns, local, _fmt_exact(rate))
 
 
@@ -159,9 +174,9 @@ class EN16931UBLSerializer:
     """Serialise an :class:`EN16931Invoice` to UBL 2.1 XML bytes.
 
     The root element is ``<ubl:Invoice>`` for type code 380 and
-    ``<ubl:CreditNote>`` for type code 381. All other type codes
-    also produce an Invoice root. A subclass that sets
-    ``_credit_note_as_invoice`` gets an Invoice root for 381 as well.
+    ``<ubl:CreditNote>`` for the type codes in ``_credit_note_type_codes``
+    (381 by default). All other type codes produce an Invoice root. A subclass
+    that sets ``_credit_note_as_invoice`` gets an Invoice root for 381 as well.
 
     Usage::
 
@@ -181,10 +196,39 @@ class EN16931UBLSerializer:
     #: (e.g. ZATCA in Saudi Arabia) rather than a UBL ``CreditNote``.
     _credit_note_as_invoice: bool = False
 
+    #: Type codes (BT-3) written under a ``CreditNote`` root. A subclass adds
+    #: 261 (self-billed credit note) for a platform that expects it there.
+    _credit_note_type_codes: frozenset[str] = frozenset({"381"})
+
+    #: Decimals of the amounts on an invoice line: line net amount, line
+    #: allowances and charges, and ``ItemPriceExtension``. Unit prices and
+    #: quantities are never rounded.
+    _line_amount_decimals: int = 2
+    #: Decimals of the document level allowances and charges (BG-20 / BG-21).
+    _allowance_amount_decimals: int = 2
+    #: Decimals of the VAT totals, the VAT breakdown and the document totals.
+    _total_amount_decimals: int = 2
+
+    #: Leave ``PrepaidAmount`` (BT-113) out when nothing is prepaid. PINT OM asks
+    #: for the prepayment invoice whenever the element is there.
+    _omit_zero_prepaid_amount: bool = False
+
+    #: VAT categories written without a rate on lines and in the VAT breakdown.
+    #: EN 16931 requires a rate of 0 for category E (BR-E-05); PINT AE and PINT
+    #: OM forbid any rate there, so their subclasses add "E".
+    _categories_without_rate: frozenset[str] = _NO_RATE
+    #: The same for allowances and charges. PINT OM adds "E" here too; PINT AE
+    #: requires a rate of 0 on them and leaves this as it is.
+    _allowance_categories_without_rate: frozenset[str] = _NO_RATE
+
     def _get_party_legal_entity_company_id(
         self, party: EN16931Party
     ) -> tuple[str, str | None] | None:
         """Return ``(company_id, scheme_agency_id)`` to emit under PartyLegalEntity, or None.
+
+        When this returns None, ``party.legal_registration_id`` (BT-30 / BT-47)
+        is written, if set. ``legal_registration_id_scheme`` becomes ``schemeID``
+        whenever the value written is ``legal_registration_id``.
 
         Opt-in hook (v1.32.0) for country subclasses that must emit a
         party-level ``cac:PartyLegalEntity/cbc:CompanyID`` beyond the base
@@ -227,7 +271,10 @@ class EN16931UBLSerializer:
 
     def _build_root(self, invoice: EN16931Invoice) -> etree._Element:
         _require_accounting_currency(invoice)
-        is_credit_note = invoice.invoice_type_code == "381" and not self._credit_note_as_invoice
+        is_credit_note = (
+            invoice.invoice_type_code in self._credit_note_type_codes
+            and not self._credit_note_as_invoice
+        )
         root_local = "CreditNote" if is_credit_note else "Invoice"
         root_ns = _UBL_CREDIT_NOTE_NS if is_credit_note else _UBL_INVOICE_NS
         nsmap = {None: root_ns, **UBL_NSMAP}
@@ -369,11 +416,15 @@ class EN16931UBLSerializer:
         _sub(legal, _CBC, "RegistrationName", party.name)
 
         legal_entity_company_id = self._get_party_legal_entity_company_id(party)
+        if legal_entity_company_id is None and party.legal_registration_id:
+            legal_entity_company_id = (party.legal_registration_id, None)
         if legal_entity_company_id is not None:
             value, scheme_agency_id = legal_entity_company_id
             company_id_el = _sub(legal, _CBC, "CompanyID", value)
             if scheme_agency_id:
                 company_id_el.set("schemeAgencyID", scheme_agency_id)
+            if party.legal_registration_id_scheme and value == party.legal_registration_id:
+                company_id_el.set("schemeID", party.legal_registration_id_scheme)
 
         if party.contact_name or party.contact_phone or party.contact_email:
             contact = _sub(p, _CAC, "Contact")
@@ -416,36 +467,46 @@ class EN16931UBLSerializer:
     def _build_allowance_charge(
         self, parent: etree._Element, ac: EN16931AllowanceCharge, currency: str
     ) -> None:
+        on_line = etree.QName(parent).localname in ("InvoiceLine", "CreditNoteLine")
+        decimals = self._line_amount_decimals if on_line else self._allowance_amount_decimals
         el = _sub(parent, _CAC, "AllowanceCharge")
         _sub(el, _CBC, "ChargeIndicator", "true" if ac.is_charge else "false")
         _sub_opt(el, _CBC, "AllowanceChargeReasonCode", ac.reason_code)
         _sub_opt(el, _CBC, "AllowanceChargeReason", ac.reason)
         if ac.percentage is not None:
             _sub(el, _CBC, "MultiplierFactorNumeric", _fmt_exact(ac.percentage))
-        amt = _sub(el, _CBC, "Amount", _fmt(ac.amount))
+        amt = _sub(el, _CBC, "Amount", _fmt(ac.amount, decimals=decimals))
         amt.set("currencyID", currency)
         if ac.base_amount is not None:
-            base = _sub(el, _CBC, "BaseAmount", _fmt(ac.base_amount))
+            base = _sub(el, _CBC, "BaseAmount", _fmt(ac.base_amount, decimals=decimals))
             base.set("currencyID", currency)
         tc = _sub(el, _CAC, "TaxCategory")
         _sub(tc, _CBC, "ID", ac.tax_category)
-        _sub_rate(tc, _CBC, "Percent", ac.tax_category, ac.tax_rate)
+        _sub_rate(
+            tc,
+            _CBC,
+            "Percent",
+            ac.tax_category,
+            ac.tax_rate,
+            self._allowance_categories_without_rate,
+        )
         ts = _sub(tc, _CAC, "TaxScheme")
         _sub(ts, _CBC, "ID", "VAT")
 
     def _build_tax_total(self, parent: etree._Element, invoice: EN16931Invoice) -> None:
+        decimals = self._total_amount_decimals
         tt = _sub(parent, _CAC, "TaxTotal")
-        ta = _sub(tt, _CBC, "TaxAmount", _fmt_vat(invoice.tax_total))
+        ta = _sub(tt, _CBC, "TaxAmount", _fmt_vat(invoice.tax_total, decimals))
         ta.set("currencyID", invoice.currency_code)
         for tl in invoice.tax_lines:
             sub = _sub(tt, _CAC, "TaxSubtotal")
-            taxable = _sub(sub, _CBC, "TaxableAmount", _fmt(tl.taxable_amount))
+            taxable = _sub(sub, _CBC, "TaxableAmount", _fmt(tl.taxable_amount, decimals=decimals))
             taxable.set("currencyID", invoice.currency_code)
-            tvat = _sub(sub, _CBC, "TaxAmount", _fmt_vat(tl.tax_amount))
+            tvat = _sub(sub, _CBC, "TaxAmount", _fmt_vat(tl.tax_amount, decimals))
             tvat.set("currencyID", invoice.currency_code)
             cat = _sub(sub, _CAC, "TaxCategory")
             _sub(cat, _CBC, "ID", tl.category)
-            _sub_rate(cat, _CBC, "Percent", tl.category, tl.rate)
+            _sub_rate(cat, _CBC, "Percent", tl.category, tl.rate, self._categories_without_rate)
             _sub_opt(cat, _CBC, "TaxExemptionReasonCode", tl.exemption_reason_code)
             _sub_opt(cat, _CBC, "TaxExemptionReason", tl.exemption_reason)
             ts = _sub(cat, _CAC, "TaxScheme")
@@ -454,7 +515,10 @@ class EN16931UBLSerializer:
         if invoice.tax_total_in_accounting_currency is not None:
             accounting = _sub(parent, _CAC, "TaxTotal")
             amount = _sub(
-                accounting, _CBC, "TaxAmount", _fmt_vat(invoice.tax_total_in_accounting_currency)
+                accounting,
+                _CBC,
+                "TaxAmount",
+                _fmt_vat(invoice.tax_total_in_accounting_currency, decimals),
             )
             amount.set("currencyID", invoice.vat_accounting_currency_code or "")
 
@@ -470,7 +534,9 @@ class EN16931UBLSerializer:
             ("PayableRoundingAmount", invoice.rounding_amount),
             ("PayableAmount", invoice.amount_due),
         ]:
-            el = _sub(mt, _CBC, tag, _fmt(value))
+            if tag == "PrepaidAmount" and not value and self._omit_zero_prepaid_amount:
+                continue
+            el = _sub(mt, _CBC, tag, _fmt(value, decimals=self._total_amount_decimals))
             el.set("currencyID", invoice.currency_code)
 
     def _build_line(
@@ -486,7 +552,8 @@ class EN16931UBLSerializer:
         qty_tag = "CreditedQuantity" if is_credit_note else "InvoicedQuantity"
         qty = _sub(el, _CBC, qty_tag, format(line.quantity, "f"))
         qty.set("unitCode", line.unit_code)
-        ext = _sub(el, _CBC, "LineExtensionAmount", _fmt(line.line_net_amount))
+        net = _fmt(line.line_net_amount, decimals=self._line_amount_decimals)
+        ext = _sub(el, _CBC, "LineExtensionAmount", net)
         ext.set("currencyID", currency)
         _sub_opt(el, _CBC, "AccountingCost", line.buyer_accounting_reference)
 
@@ -509,7 +576,14 @@ class EN16931UBLSerializer:
                 sid_el.set("schemeID", line.standard_article_id_scheme)
         cls_tax = _sub(item, _CAC, "ClassifiedTaxCategory")
         _sub(cls_tax, _CBC, "ID", line.tax_category)
-        _sub_rate(cls_tax, _CBC, "Percent", line.tax_category, line.tax_rate)
+        _sub_rate(
+            cls_tax,
+            _CBC,
+            "Percent",
+            line.tax_category,
+            line.tax_rate,
+            self._categories_without_rate,
+        )
         ts = _sub(cls_tax, _CAC, "TaxScheme")
         _sub(ts, _CBC, "ID", "VAT")
 
@@ -523,9 +597,8 @@ class EN16931UBLSerializer:
         if self._emit_item_price_extension:
             self._build_item_price_extension(el, line, currency)
 
-    @staticmethod
     def _build_item_price_extension(
-        el: etree._Element, line: EN16931LineItem, currency: str
+        self, el: etree._Element, line: EN16931LineItem, currency: str
     ) -> None:
         """Emit cac:ItemPriceExtension as a sibling of cac:Price (BTAE-10/BTAE-08).
 
@@ -540,10 +613,11 @@ class EN16931UBLSerializer:
         payable_amount = line.line_net_amount + vat_amount
 
         ipe = _sub(el, _CAC, "ItemPriceExtension")
-        amt = _sub(ipe, _CBC, "Amount", _fmt(payable_amount))
+        decimals = self._line_amount_decimals
+        amt = _sub(ipe, _CBC, "Amount", _fmt(payable_amount, decimals=decimals))
         amt.set("currencyID", currency)
         tax_total = _sub(ipe, _CAC, "TaxTotal")
-        tax_amt = _sub(tax_total, _CBC, "TaxAmount", _fmt_vat(vat_amount))
+        tax_amt = _sub(tax_total, _CBC, "TaxAmount", _fmt_vat(vat_amount, decimals))
         tax_amt.set("currencyID", currency)
 
     @staticmethod
@@ -748,6 +822,9 @@ class EN16931UBLParser:
             if code and code.upper() == "VAT":
                 vat_id = txt(registration.find(_q(_CBC, "CompanyID")))
                 break
+        legal_el = el.find(f"{_q(_CAC, 'PartyLegalEntity')}/{_q(_CBC, 'CompanyID')}")
+        legal_id = txt(legal_el) or None
+        legal_scheme = legal_el.get("schemeID") if legal_el is not None and legal_id else None
         ep_el = el.find(_q(_CBC, "EndpointID"))
         endpoint = txt(ep_el)
         scheme = ep_el.get("schemeID") if ep_el is not None else None
@@ -771,6 +848,8 @@ class EN16931UBLParser:
             contact_name=contact_name,
             contact_phone=contact_phone,
             contact_email=contact_email,
+            legal_registration_id=legal_id,
+            legal_registration_id_scheme=legal_scheme or None,
         )
 
     def _parse_address(self, el: etree._Element | None) -> EN16931Address:
@@ -1091,6 +1170,11 @@ class EN16931CIISerializer:
     def _build_party_cii(self, parent: etree._Element, tag: str, party: EN16931Party) -> None:
         p = _sub(parent, _RAM, tag)
         _sub(p, _RAM, "Name", party.name)
+        if party.legal_registration_id:
+            organization = _sub(p, _RAM, "SpecifiedLegalOrganization")
+            legal_id = _sub(organization, _RAM, "ID", party.legal_registration_id)
+            if party.legal_registration_id_scheme:
+                legal_id.set("schemeID", party.legal_registration_id_scheme)
         if party.contact_name or party.contact_phone or party.contact_email:
             contact = _sub(p, _RAM, "DefinedTradeContact")
             _sub_opt(contact, _RAM, "PersonName", party.contact_name)
@@ -1463,6 +1547,10 @@ class EN16931CIIParser:
 
         name = txt("ram:Name")
         vat_id = txt("ram:SpecifiedTaxRegistration/ram:ID[@schemeID='VA']")
+        legal_els = el.xpath("ram:SpecifiedLegalOrganization/ram:ID", namespaces={"ram": _RAM})
+        legal_el = legal_els[0] if legal_els else None
+        legal_id = (legal_el.text or "").strip() if legal_el is not None else ""
+        legal_scheme = legal_el.get("schemeID") if legal_el is not None and legal_id else None
 
         ep_el_list = el.xpath("ram:URIUniversalCommunication/ram:URIID", namespaces={"ram": _RAM})
         endpoint = None
@@ -1498,6 +1586,8 @@ class EN16931CIIParser:
             contact_name=contact_name,
             contact_phone=contact_phone,
             contact_email=contact_email,
+            legal_registration_id=legal_id or None,
+            legal_registration_id_scheme=legal_scheme or None,
         )
 
     def _parse_address_cii(self, el: etree._Element | None) -> EN16931Address:
@@ -1693,8 +1783,19 @@ _ROOT_ORDER = (
     "BuyerReference", "InvoicePeriod", "OrderReference", "BillingReference",
     "ContractDocumentReference", "AdditionalDocumentReference", "ProjectReference",
     "AccountingSupplierParty", "AccountingCustomerParty", "TaxRepresentativeParty",
-    "Delivery", "PaymentMeans", "PaymentTerms", "AllowanceCharge", "TaxTotal",
-    "LegalMonetaryTotal", "InvoiceLine", "CreditNoteLine",
+    "Delivery", "PaymentMeans", "PaymentTerms", "AllowanceCharge", "TaxExchangeRate",
+    "TaxTotal", "LegalMonetaryTotal", "InvoiceLine", "CreditNoteLine",
+)  # fmt: skip
+# The CreditNote schema has the exchange rate before the allowances and charges.
+_CREDIT_NOTE_ROOT_ORDER = tuple(
+    name
+    for entry in _ROOT_ORDER
+    if entry != "TaxExchangeRate"
+    for name in (("TaxExchangeRate", entry) if entry == "AllowanceCharge" else (entry,))
+)
+_ADDRESS_ORDER = (
+    "StreetName", "AdditionalStreetName", "CityName", "PostalZone", "CountrySubentity",
+    "CountrySubentityCode", "AddressLine", "Country",
 )  # fmt: skip
 _ITEM_ORDER = (
     "Description", "Name", "BuyersItemIdentification", "SellersItemIdentification",
@@ -1748,9 +1849,20 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
         if not isinstance(invoice, EN16931ExtendedInvoice):
             raise DocumentGenerationError(f"{type(self).__name__} needs an EN16931ExtendedInvoice.")
         root = super()._build_root(invoice)
+        is_credit_note = etree.QName(root.tag).localname == "CreditNote"
 
         def add(element: etree._Element) -> None:
-            _insert_in_order(root, element, _ROOT_ORDER)
+            order = _CREDIT_NOTE_ROOT_ORDER if is_credit_note else _ROOT_ORDER
+            _insert_in_order(root, element, order)
+
+        if isinstance(invoice, EN16931PintInvoice):
+            if invoice.invoice_type_code_name:
+                tag = "CreditNoteTypeCode" if is_credit_note else "InvoiceTypeCode"
+                type_code = root.find(_q(_CBC, tag))
+                if type_code is not None:
+                    type_code.set("name", invoice.invoice_type_code_name)
+            if invoice.exchange_rate is not None:
+                add(self._build_exchange_rate(invoice, invoice.exchange_rate))
 
         extensions = self._get_ubl_extensions(invoice)
         if extensions:
@@ -1792,6 +1904,49 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
 
         self._complete_lines(root, invoice)
         return root
+
+    @staticmethod
+    def _build_exchange_rate(invoice: EN16931Invoice, rate: Decimal) -> etree._Element:
+        if not invoice.vat_accounting_currency_code:
+            raise DocumentGenerationError(
+                "exchange_rate needs vat_accounting_currency_code (BT-6), its target currency."
+            )
+        element = _new(_CAC, "TaxExchangeRate")
+        _sub(element, _CBC, "SourceCurrencyCode", invoice.currency_code)
+        _sub(element, _CBC, "TargetCurrencyCode", invoice.vat_accounting_currency_code)
+        _sub(element, _CBC, "CalculationRate", _fmt_exact(rate))
+        return element
+
+    def _build_party(self, parent: etree._Element, wrapper: str, party: EN16931Party) -> None:
+        super()._build_party(parent, wrapper, party)
+        if not isinstance(party, EN16931ExtendedParty) or not party.identifiers:
+            return
+        element = parent[-1].find(_q(_CAC, "Party"))
+        if element is None:
+            return
+        position = sum(child.tag == _q(_CBC, "EndpointID") for child in element)
+        for identifier in party.identifiers:
+            identification = _new(_CAC, "PartyIdentification")
+            value = _sub(identification, _CBC, "ID", identifier.id)
+            if identifier.scheme_id:
+                value.set("schemeID", identifier.scheme_id)
+            if identifier.scheme_name:
+                value.set("schemeName", identifier.scheme_name)
+            element.insert(position, identification)
+            position += 1
+
+    def _build_address(self, parent: etree._Element, addr: EN16931Address) -> None:
+        super()._build_address(parent, addr)
+        if not isinstance(addr, EN16931ExtendedAddress):
+            return
+        element = parent[-1]
+        if addr.country_subentity_code:
+            code = _new(_CBC, "CountrySubentityCode", addr.country_subentity_code)
+            _insert_in_order(element, code, _ADDRESS_ORDER)
+        if addr.line_three:
+            line = _new(_CAC, "AddressLine")
+            _sub(line, _CBC, "Line", addr.line_three)
+            _insert_in_order(element, line, _ADDRESS_ORDER)
 
     @staticmethod
     def _build_attachment(attachment: EN16931Attachment) -> etree._Element:
@@ -1855,6 +2010,35 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
 
     def parse(self, xml_bytes: bytes) -> EN16931ExtendedInvoice:
         return self._extract(safe_fromstring(xml_bytes))
+
+    @staticmethod
+    def _add_party_fields(data: dict[str, Any], party: etree._Element) -> None:
+        """Add to *data* the fields of ``EN16931ExtendedParty`` that the XML holds."""
+        ns = {"cbc": _CBC, "cac": _CAC}
+        identifiers = []
+        for element in party.findall("cac:PartyIdentification/cbc:ID", ns):
+            value = (element.text or "").strip()
+            # Scheme SEPA is BT-90, read into the payment means.
+            if value and element.get("schemeID") != "SEPA":
+                identifiers.append(
+                    {
+                        "id": value,
+                        "scheme_id": element.get("schemeID"),
+                        "scheme_name": element.get("schemeName"),
+                    }
+                )
+        if identifiers:
+            data["identifiers"] = identifiers
+        address = party.find("cac:PostalAddress", ns)
+        if address is None:
+            return
+        for field, path in (
+            ("line_three", "cac:AddressLine/cbc:Line"),
+            ("country_subentity_code", "cbc:CountrySubentityCode"),
+        ):
+            value = (address.findtext(path, namespaces=ns) or "").strip()
+            if value:
+                data["address"][field] = value
 
     def _extract(self, root: etree._Element) -> EN16931ExtendedInvoice:
         base = super()._extract(root)
@@ -1943,9 +2127,31 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
                 EN16931ExtendedLineItem(**line.model_dump(), classifications=classifications)
             )
 
+        parties = {}
+        for field, wrapper_name in (
+            ("seller", "AccountingSupplierParty"),
+            ("buyer", "AccountingCustomerParty"),
+        ):
+            data = getattr(base, field).model_dump()
+            party_el = root.find(f"cac:{wrapper_name}/cac:Party", ns)
+            if party_el is not None:
+                self._add_party_fields(data, party_el)
+            parties[field] = data
+
+        type_code = root.find("cbc:InvoiceTypeCode", ns)
+        if type_code is None:
+            type_code = root.find("cbc:CreditNoteTypeCode", ns)
+        rate = text(root, "cac:TaxExchangeRate/cbc:CalculationRate")
+
         return self._invoice_model.model_validate(
             {
-                **base.model_dump(exclude={"line_items"}),
+                **base.model_dump(exclude={"line_items", "seller", "buyer"}),
+                **parties,
+                "document_uuid": text(root, "cbc:UUID"),
+                "invoice_type_code_name": (
+                    type_code.get("name") if type_code is not None else None
+                ),
+                "exchange_rate": Decimal(rate) if rate else None,
                 "line_items": [line.model_dump() for line in lines],
                 "issue_time": time.fromisoformat(issue_time) if issue_time else None,
                 "copy_indicator": copy in ("true", "1") if copy else None,
