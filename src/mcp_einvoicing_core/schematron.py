@@ -76,6 +76,8 @@ logger = logging.getLogger(__name__)
 
 _SVRL_NS = "http://purl.oclc.org/dsdl/svrl"
 _SVRL_NSMAP = {"svrl": _SVRL_NS}
+# ``role`` values read as a severity on a <report> that has no ``flag``.
+_ROLE_SEVERITIES = frozenset({"fatal", "error", "warning", "warn", "information", "info"})
 
 
 # ---------------------------------------------------------------------------
@@ -267,11 +269,12 @@ class SchematronValidator(BaseStructuredValidator):
     def _parse_svrl(self, svrl_doc: etree._XSLTResultTree) -> ValidationResult:
         """Parse SVRL output into a ValidationResult.
 
-        Iterates <svrl:failed-assert> elements.  The flag attribute determines
-        severity: "fatal" and "error" → errors list; everything else → warnings.
+        Iterates <svrl:failed-assert> and <svrl:successful-report> elements in
+        document order.  The flag attribute determines severity: "fatal" and
+        "error" (also the default) → errors list; everything else → warnings.
+        A report with no flag takes its severity from ``role`` when that names one.
 
-        Override in subclasses to handle non-standard SVRL extensions or
-        additional element types (e.g. <svrl:successful-report>).
+        Override in subclasses to handle non-standard SVRL extensions.
         """
         return _extract_svrl_findings(svrl_doc)
 
@@ -279,17 +282,27 @@ class SchematronValidator(BaseStructuredValidator):
 def _extract_svrl_findings(svrl_root: etree._Element) -> ValidationResult:
     """Shared SVRL-to-ValidationResult logic used by every XSLT backend.
 
-    Iterates <svrl:failed-assert> elements. The flag attribute determines
-    severity: "fatal" and "error" → errors list; everything else → warnings.
+    A finding is a <svrl:failed-assert> (a Schematron <assert> that does not
+    hold) or a <svrl:successful-report> (a <report> that does). Both are read,
+    in document order. The flag attribute determines severity: "fatal" and
+    "error" → errors list; everything else → warnings. A finding with no flag
+    is an error, except a report whose ``role`` names a severity: reports are
+    also used for information notes, marked by ``role`` alone.
     """
     errors: list[ValidationMessage] = []
     warnings: list[ValidationMessage] = []
 
-    for failed in svrl_root.xpath("//svrl:failed-assert", namespaces=_SVRL_NSMAP):
-        flag = (failed.get("flag") or "error").lower()
-        rule_id = failed.get("id") or ""
-        location = failed.get("location") or ""
-        text_el = failed.find(f"{{{_SVRL_NS}}}text")
+    for finding in svrl_root.xpath(
+        "//svrl:failed-assert | //svrl:successful-report", namespaces=_SVRL_NSMAP
+    ):
+        flag = finding.get("flag")
+        if not flag and finding.tag == f"{{{_SVRL_NS}}}successful-report":
+            role = (finding.get("role") or "").lower()
+            flag = role if role in _ROLE_SEVERITIES else None
+        flag = (flag or "error").lower()
+        rule_id = finding.get("id") or ""
+        location = finding.get("location") or ""
+        text_el = finding.find(f"{{{_SVRL_NS}}}text")
         text = (text_el.text or "").strip() if text_el is not None else ""
 
         msg = ValidationMessage(severity=flag, rule_id=rule_id, location=location, text=text)

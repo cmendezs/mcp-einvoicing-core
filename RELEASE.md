@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.43.1] - 2026-12-31
+
+- Schematron `<report>` rules are now read. Documents that break one now fail validation (a report with no `flag` or severity `role` counts as an error).
+
 ### [1.43.0] - 2026-12-31
 
 - New `path_safety` helpers, `safe_path_segment()` and `resolve_within()`, validate identifiers used in URLs and file names. `BaseEInvoicingClient` refuses request paths containing `.` or `..` segments.

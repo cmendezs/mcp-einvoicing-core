@@ -10,6 +10,7 @@ Covers:
 from __future__ import annotations
 
 import importlib.util
+from pathlib import Path
 
 import pytest
 
@@ -175,3 +176,117 @@ class TestLoadSchematronValidator:
     def test_dispatches_to_saxon_backend(self, xslt2_path):
         validator = load_schematron_validator(xslt2_path)
         assert isinstance(validator, SaxonSchematronValidator)
+
+
+# A compiled <report> gives <svrl:successful-report> when its test holds. Each
+# finding here is emitted only for a matching child, around one failed-assert, so
+# the tests can check severity and document order.
+_REPORT_STYLESHEET = """<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                 xmlns:svrl="http://purl.oclc.org/dsdl/svrl"
+                 version="{version}">
+  <xsl:output method="xml"/>
+  <xsl:template match="/">
+    <svrl:schematron-output>
+      <xsl:if test="/invoice/fatal">
+        <svrl:successful-report id="R-FATAL" location="/invoice" flag="fatal">
+          <svrl:text>fatal report</svrl:text>
+        </svrl:successful-report>
+      </xsl:if>
+      <xsl:if test="not(/invoice/total)">
+        <svrl:failed-assert id="A-TOTAL" location="/invoice">
+          <svrl:text>assert</svrl:text>
+        </svrl:failed-assert>
+      </xsl:if>
+      <xsl:if test="/invoice/unflagged">
+        <svrl:successful-report id="R-NOFLAG" location="/invoice">
+          <svrl:text>unflagged report</svrl:text>
+        </svrl:successful-report>
+      </xsl:if>
+      <xsl:if test="/invoice/note">
+        <svrl:successful-report id="R-INFO" location="/invoice" role="information">
+          <svrl:text>information report</svrl:text>
+        </svrl:successful-report>
+      </xsl:if>
+      <xsl:if test="/invoice/otherrole">
+        <svrl:successful-report id="R-ROLE" location="/invoice" role="header">
+          <svrl:text>report with a role that names no severity</svrl:text>
+        </svrl:successful-report>
+      </xsl:if>
+      <xsl:if test="/invoice/warning">
+        <svrl:successful-report id="R-WARN" location="/invoice" flag="warning">
+          <svrl:text>warning report</svrl:text>
+        </svrl:successful-report>
+      </xsl:if>
+    </svrl:schematron-output>
+  </xsl:template>
+</xsl:stylesheet>
+"""
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "1.0",
+        pytest.param(
+            "2.0",
+            marks=pytest.mark.skipif(not _SAXON_AVAILABLE, reason="saxonche not installed"),
+        ),
+    ],
+)
+class TestSuccessfulReport:
+    def _run(self, tmp_path, version, document):
+        path = tmp_path / "report.xslt"
+        path.write_text(_REPORT_STYLESHEET.format(version=version))
+        return load_schematron_validator(path).validate(document)
+
+    @pytest.mark.parametrize(
+        ("child", "rule_id", "severity"),
+        [
+            ("fatal", "R-FATAL", "fatal"),
+            ("unflagged", "R-NOFLAG", "error"),
+            ("otherrole", "R-ROLE", "error"),
+        ],
+    )
+    def test_broken_report_rule_fails(self, tmp_path, version, child, rule_id, severity):
+        document = f"<invoice><total/><{child}/></invoice>".encode()
+        result = self._run(tmp_path, version, document)
+        assert not result.is_valid
+        assert [(m.rule_id, m.severity) for m in result.errors] == [(rule_id, severity)]
+        assert result.errors[0].location == "/invoice"
+
+    def test_warning_report_stays_valid(self, tmp_path, version):
+        result = self._run(tmp_path, version, b"<invoice><total/><warning/></invoice>")
+        assert result.is_valid
+        assert [m.rule_id for m in result.warnings] == ["R-WARN"]
+
+    def test_unflagged_report_takes_severity_from_role(self, tmp_path, version):
+        result = self._run(tmp_path, version, b"<invoice><total/><note/></invoice>")
+        assert result.is_valid
+        assert [(m.rule_id, m.severity) for m in result.warnings] == [("R-INFO", "information")]
+
+    def test_findings_keep_document_order(self, tmp_path, version):
+        result = self._run(tmp_path, version, b"<invoice><fatal/><unflagged/></invoice>")
+        assert [m.rule_id for m in result.errors] == ["R-FATAL", "A-TOTAL", "R-NOFLAG"]
+
+
+@pytest.mark.skipif(not _SAXON_AVAILABLE, reason="saxonche not installed")
+def test_factur_x_report_rule_fails():
+    """A real, unflagged Factur-X report: schemeID on the invoice number is not used."""
+    package = pytest.importorskip("mcp_einvoicing_de")
+    stylesheet = Path(package.__file__).parent / "rules" / "FACTUR-X_EN16931.xslt"
+    validator = load_schematron_validator(stylesheet)
+    template = (
+        '<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:'
+        'CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:'
+        'ReusableAggregateBusinessInformationEntity:100"><rsm:ExchangedDocument>'
+        "<ram:ID{attribute}>INV-1</ram:ID>"
+        "</rsm:ExchangedDocument></rsm:CrossIndustryInvoice>"
+    )
+
+    def scheme_id_errors(attribute: str) -> int:
+        result = validator.validate(template.format(attribute=attribute).encode())
+        return sum("@schemeID" in m.text for m in result.errors)
+
+    assert scheme_id_errors("") == 0
+    assert scheme_id_errors(' schemeID="x"') == 1

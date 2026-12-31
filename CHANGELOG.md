@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.43.1] - 2026-12-31
+
+### Fixed
+- Schematron `<report>` rules were ignored. Only `svrl:failed-assert` was read, so a document that broke a report rule passed validation. `svrl:successful-report` findings are now read too, on both XSLT backends, in document order.
+- **Documents that break a report rule now fail.** A report flagged `fatal` or `error` is an error; any other flag gives a warning. A report with no flag takes its severity from `role` (`information` and `warning` give a warning) and is otherwise an error. Rule sets with such rules include Factur-X / ZUGFeRD, where most are unflagged reports on elements and attributes that the profile does not use, and CIUS-RO (BR-RO-100, 101, 110, 111, 160, 170, 202 and 212).
+
 ## [1.43.0] - 2026-12-31
 
 ### Added
