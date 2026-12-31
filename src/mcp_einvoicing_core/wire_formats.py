@@ -46,11 +46,11 @@ from mcp_einvoicing_core.en16931 import (
     EN16931ExtendedAddress,
     EN16931ExtendedInvoice,
     EN16931ExtendedLineItem,
-    EN16931ExtendedParty,
     EN16931Invoice,
     EN16931ItemClassification,
     EN16931LineItem,
     EN16931Party,
+    EN16931PartyIdentifier,
     EN16931PaymentMeans,
     EN16931PintInvoice,
     EN16931SellerContact,
@@ -395,7 +395,7 @@ class EN16931UBLSerializer:
     def _build_party(self, parent: etree._Element, wrapper: str, party: EN16931Party) -> None:
         # Element order follows the UBL 2.1 PartyType xsd:sequence: EndpointID →
         # PartyIdentification → PartyName → PostalAddress → PartyTaxScheme →
-        # PartyLegalEntity → Contact (PartyIdentification/PartyName are not emitted).
+        # PartyLegalEntity → Contact (PartyName is not emitted).
         w = _sub(parent, _CAC, wrapper)
         p = _sub(w, _CAC, "Party")
 
@@ -403,6 +403,13 @@ class EN16931UBLSerializer:
             ep = _sub(p, _CBC, "EndpointID", party.electronic_address)
             if party.electronic_address_scheme:
                 ep.set("schemeID", party.electronic_address_scheme)
+
+        for identifier in party.identifiers:
+            value = _sub(_sub(p, _CAC, "PartyIdentification"), _CBC, "ID", identifier.id)
+            if identifier.scheme_id:
+                value.set("schemeID", identifier.scheme_id)
+            if identifier.scheme_name:
+                value.set("schemeName", identifier.scheme_name)
 
         self._build_address(p, party.address)
 
@@ -825,6 +832,16 @@ class EN16931UBLParser:
         legal_el = el.find(f"{_q(_CAC, 'PartyLegalEntity')}/{_q(_CBC, 'CompanyID')}")
         legal_id = txt(legal_el) or None
         legal_scheme = legal_el.get("schemeID") if legal_el is not None and legal_id else None
+        identifiers = [
+            EN16931PartyIdentifier(
+                id=value,
+                scheme_id=element.get("schemeID"),
+                scheme_name=element.get("schemeName"),
+            )
+            for element in el.findall(f"{_q(_CAC, 'PartyIdentification')}/{_q(_CBC, 'ID')}")
+            # Scheme SEPA is BT-90, read into the payment means.
+            if (value := txt(element)) and element.get("schemeID") != "SEPA"
+        ]
         ep_el = el.find(_q(_CBC, "EndpointID"))
         endpoint = txt(ep_el)
         scheme = ep_el.get("schemeID") if ep_el is not None else None
@@ -850,6 +867,7 @@ class EN16931UBLParser:
             contact_email=contact_email,
             legal_registration_id=legal_id,
             legal_registration_id_scheme=legal_scheme or None,
+            identifiers=identifiers,
         )
 
     def _parse_address(self, el: etree._Element | None) -> EN16931Address:
@@ -1169,6 +1187,14 @@ class EN16931CIISerializer:
 
     def _build_party_cii(self, parent: etree._Element, tag: str, party: EN16931Party) -> None:
         p = _sub(parent, _RAM, tag)
+        # The schema puts every ID before the first GlobalID, which needs a scheme.
+        for identifier in sorted(party.identifiers, key=lambda i: i.scheme_id is not None):
+            local = "GlobalID" if identifier.scheme_id else "ID"
+            value = _sub(p, _RAM, local, identifier.id)
+            if identifier.scheme_id:
+                value.set("schemeID", identifier.scheme_id)
+            if identifier.scheme_name:
+                value.set("schemeName", identifier.scheme_name)
         _sub(p, _RAM, "Name", party.name)
         if party.legal_registration_id:
             organization = _sub(p, _RAM, "SpecifiedLegalOrganization")
@@ -1546,6 +1572,16 @@ class EN16931CIIParser:
             return str(results[0]).strip() if results else None
 
         name = txt("ram:Name")
+        identifiers = [
+            EN16931PartyIdentifier(
+                id=value,
+                scheme_id=element.get("schemeID"),
+                scheme_name=element.get("schemeName"),
+            )
+            for local in ("ID", "GlobalID")
+            for element in el.findall(_q(_RAM, local))
+            if (value := (element.text or "").strip())
+        ]
         vat_id = txt("ram:SpecifiedTaxRegistration/ram:ID[@schemeID='VA']")
         legal_els = el.xpath("ram:SpecifiedLegalOrganization/ram:ID", namespaces={"ram": _RAM})
         legal_el = legal_els[0] if legal_els else None
@@ -1588,6 +1624,7 @@ class EN16931CIIParser:
             contact_email=contact_email,
             legal_registration_id=legal_id or None,
             legal_registration_id_scheme=legal_scheme or None,
+            identifiers=identifiers,
         )
 
     def _parse_address_cii(self, el: etree._Element | None) -> EN16931Address:
@@ -1917,24 +1954,6 @@ class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
         _sub(element, _CBC, "CalculationRate", _fmt_exact(rate))
         return element
 
-    def _build_party(self, parent: etree._Element, wrapper: str, party: EN16931Party) -> None:
-        super()._build_party(parent, wrapper, party)
-        if not isinstance(party, EN16931ExtendedParty) or not party.identifiers:
-            return
-        element = parent[-1].find(_q(_CAC, "Party"))
-        if element is None:
-            return
-        position = sum(child.tag == _q(_CBC, "EndpointID") for child in element)
-        for identifier in party.identifiers:
-            identification = _new(_CAC, "PartyIdentification")
-            value = _sub(identification, _CBC, "ID", identifier.id)
-            if identifier.scheme_id:
-                value.set("schemeID", identifier.scheme_id)
-            if identifier.scheme_name:
-                value.set("schemeName", identifier.scheme_name)
-            element.insert(position, identification)
-            position += 1
-
     def _build_address(self, parent: etree._Element, addr: EN16931Address) -> None:
         super()._build_address(parent, addr)
         if not isinstance(addr, EN16931ExtendedAddress):
@@ -2013,22 +2032,8 @@ class EN16931ExtendedUBLParser(EN16931UBLParser):
 
     @staticmethod
     def _add_party_fields(data: dict[str, Any], party: etree._Element) -> None:
-        """Add to *data* the fields of ``EN16931ExtendedParty`` that the XML holds."""
+        """Add to *data* the address fields of ``EN16931ExtendedAddress`` that the XML holds."""
         ns = {"cbc": _CBC, "cac": _CAC}
-        identifiers = []
-        for element in party.findall("cac:PartyIdentification/cbc:ID", ns):
-            value = (element.text or "").strip()
-            # Scheme SEPA is BT-90, read into the payment means.
-            if value and element.get("schemeID") != "SEPA":
-                identifiers.append(
-                    {
-                        "id": value,
-                        "scheme_id": element.get("schemeID"),
-                        "scheme_name": element.get("schemeName"),
-                    }
-                )
-        if identifiers:
-            data["identifiers"] = identifiers
         address = party.find("cac:PostalAddress", ns)
         if address is None:
             return

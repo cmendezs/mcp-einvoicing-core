@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.44.1] - 2026-12-31
+
+An invoice with no party identifiers gives the same XML as with 1.44.0. Party identifiers that 1.44.0 left out of the XML are now written (see Changed).
+
+### Added
+- `EN16931Party.identifiers`, a list of `EN16931PartyIdentifier` with `scheme_id` or `scheme_name` (BT-29 / BT-46), written and read in UBL (`PartyIdentification/ID`) and CII (`ID`, or `GlobalID` when a scheme ID is set). Nothing is added when the list is empty.
+
+### Changed
+- `identifiers` moves from `EN16931ExtendedParty` to its base class `EN16931Party`; `EN16931ExtendedParty` keeps the field through inheritance. `EN16931UBLSerializer` and `EN16931CIISerializer` now write the identifiers of an `EN16931ExtendedParty`, which they left out. `EN16931ExtendedUBLSerializer` already wrote them, and its output is unchanged.
+- `EN16931UBLParser` (and `EN16931ExtendedUBLParser` for any invoice model) and `EN16931CIIParser` read the party identifiers, which they ignored, so writing a parsed document again includes them. The `SEPA` entry (BT-90) is still read into the payment means.
+
 ## [1.44.0] - 2026-12-31
 
 Existing serialisers write the same XML for the same invoice. Every change to the output is opt-in. A parsed document now keeps its legal registration identifier, so writing it again includes it.

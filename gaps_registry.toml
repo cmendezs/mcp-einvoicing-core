@@ -148,5 +148,5 @@ resolved_in = "1.44.0"
 
 [gap."core.en16931.party_legal_identifiers"]
 description = "No party identifier (BT-29 / BT-46) on EN16931Party. Only EN16931ExtendedParty has it, in UBL; CII neither writes nor reads it."
-resolved = false
-resolved_in = ""
+resolved = true
+resolved_in = "1.44.1"

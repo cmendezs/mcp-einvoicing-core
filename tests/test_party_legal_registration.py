@@ -1,4 +1,4 @@
-"""The legal registration identifier of a party (BT-30 / BT-47) in UBL and CII."""
+"""The identifiers of a party (BT-29 / BT-46, BT-30 / BT-47) in UBL and CII."""
 
 from pathlib import Path
 
@@ -107,3 +107,27 @@ def test_a_serialiser_hook_keeps_precedence() -> None:
 def test_a_scheme_needs_an_identifier() -> None:
     with pytest.raises(ValueError, match="needs legal_registration_id"):
         EN16931Party(name="S", address=_ADDRESS, legal_registration_id_scheme="0002")
+
+
+@pytest.mark.parametrize(("writer", "parser", "path"), _WRITERS)
+def test_party_identifiers_are_written_and_read_back(writer, parser, path) -> None:
+    invoice = _invoice(identifiers=[{"id": "12345678900011", "scheme_id": "0009"}, {"id": "C-1"}])
+    xml = writer().serialize(invoice)
+    parsed = parser().parse(xml)
+    for party in (parsed.seller, parsed.buyer):
+        assert {(i.id, i.scheme_id) for i in party.identifiers} == {
+            ("12345678900011", "0009"),
+            ("C-1", None),
+        }
+    assert writer().serialize(parsed) == xml
+
+
+def test_cii_uses_global_id_only_with_a_scheme_and_writes_it_last() -> None:
+    invoice = _invoice(identifiers=[{"id": "G", "scheme_id": "0009"}, {"id": "P"}])
+    root = etree.fromstring(EN16931CIISerializer().serialize(invoice))
+    seller = root.find(".//ram:SellerTradeParty", _NS)
+    assert seller is not None
+    assert [(etree.QName(c).localname, c.text) for c in seller][:2] == [
+        ("ID", "P"),
+        ("GlobalID", "G"),
+    ]

@@ -63,6 +63,11 @@ def full_party(name: str) -> EN16931Party:
         contact_email="a@example.com",
         legal_registration_id="123456789",
         legal_registration_id_scheme="0002",
+        identifiers=[
+            {"id": "4000001"},
+            {"id": "C-1", "scheme_name": "CR"},
+            {"id": "12345678900011", "scheme_id": "0009"},
+        ],
     )
 
 

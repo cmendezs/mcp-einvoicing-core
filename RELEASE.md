@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.44.1] - 2026-12-31
+
+- Adds `EN16931Party.identifiers` (BT-29 / BT-46), written and read in UBL and CII. An invoice with no identifiers gives the same XML.
+
 ### [1.44.0] - 2026-12-31
 
 - Adds opt-in UBL settings (amount decimals, credit note type codes, VAT categories without a rate) and an `EN16931PintInvoice` model (type code name, exchange rate, party identifiers, third address line, subdivision code), and `TaxIdentifier.validate_om_vatin`, and the legal registration identifier of parties (BT-30 / BT-47) in UBL and CII. The same invoice gives the same XML.

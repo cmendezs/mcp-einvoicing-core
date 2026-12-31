@@ -270,7 +270,7 @@ def test_the_extended_invoice_keeps_its_fields() -> None:
     assert find_unknown_fields(EN16931PintInvoice, data) == []
     assert {f.path for f in find_unknown_fields(EN16931ExtendedInvoice, data)} >= {
         "exchange_rate",
-        "seller.identifiers",
+        "seller.address.line_three",
     }
 
 

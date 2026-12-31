@@ -44,12 +44,10 @@ module (verify against Table 2 before assuming a field exists):
     ref), BT-17 (tender/lot ref), BT-18 (invoiced object ID), BT-19 (buyer
     accounting ref at document level -- BT-133, the line-level equivalent, IS
     modeled), BT-21 (note subject code)
-  - BT-28 / BT-45 (seller / buyer trading name), BT-29 / BT-46 (seller / buyer
-    general identifier; only EN16931ExtendedParty has it, and only the extended
-    UBL classes write and read it), BT-32 (seller tax identifier, non-VAT),
-    BT-33 (seller additional legal info) -- EN16931Party carries `name`
-    (BT-27/44), `vat_id` (BT-31/48) and `legal_registration_id` (BT-30/47) as
-    identifiers
+  - BT-28 / BT-45 (seller / buyer trading name), BT-32 (seller tax identifier,
+    non-VAT), BT-33 (seller additional legal info) -- EN16931Party carries `name`
+    (BT-27/44), `identifiers` (BT-29/46), `legal_registration_id` (BT-30/47)
+    and `vat_id` (BT-31/48)
   - BT-127 (line note), BT-128 (line object identifier), BT-132 (line PO
     reference)
   - BT-147 / BT-148 (item price discount / gross price -- only the net price
@@ -116,6 +114,21 @@ class EN16931Address(BaseModel):
         return v.upper()
 
 
+class EN16931PartyIdentifier(BaseModel):
+    """Party identifier (BT-29 / BT-46).
+
+    UBL ``cac:PartyIdentification/cbc:ID``; CII ``ram:GlobalID`` when
+    ``scheme_id`` is set, ``ram:ID`` otherwise.
+    """
+
+    id: str = Field(..., min_length=1, description="Identifier (BT-29 / BT-46)")
+    scheme_id: str | None = Field(None, description="ISO 6523 ICD code, written as schemeID")
+    scheme_name: str | None = Field(
+        None,
+        description="Scheme written as schemeName, for example 'CR' in Oman (BTOM-015 / BTOM-018)",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Party — BG-4 (seller) / BG-7 (buyer)
 # ---------------------------------------------------------------------------
@@ -127,6 +140,8 @@ class EN16931Party(BaseModel):
     Covers mandatory and common-optional fields shared across all EN 16931
     compliant formats.  Country packages add national fields by subclassing.
 
+    identifiers:            BT-29 / BT-46 — other identifiers (e.g. a SIRET); the
+                            standard allows several for a seller, one for a buyer
     vat_id:                 BT-31 / BT-48 — VAT registration number (e.g. DE123456789)
     legal_registration_id:  BT-30 / BT-47 — legal registration identifier (e.g. a SIREN)
     electronic_address:     BT-34 / BT-49 — EAS-registered endpoint identifier
@@ -145,6 +160,9 @@ class EN16931Party(BaseModel):
     contact_name: str | None = Field(None, description="Contact person name (BT-41 / BT-56)")
     contact_phone: str | None = Field(None, description="Contact phone (BT-42 / BT-57)")
     contact_email: str | None = Field(None, description="Contact email (BT-43 / BT-58)")
+    identifiers: list[EN16931PartyIdentifier] = Field(
+        default_factory=list, description="Seller or buyer identifiers (BT-29 / BT-46)"
+    )
     legal_registration_id: str | None = Field(
         None, min_length=1, description="Legal registration identifier (BT-30 / BT-47)"
     )
@@ -567,17 +585,6 @@ class EN16931SellerContact(BaseModel):
     name: str | None = Field(None, description="Contact name")
 
 
-class EN16931PartyIdentifier(BaseModel):
-    """Party identifier (BT-29 / BT-46), ``cac:PartyIdentification/cbc:ID``."""
-
-    id: str = Field(..., min_length=1, description="Identifier (BT-29 / BT-46)")
-    scheme_id: str | None = Field(None, description="ISO 6523 ICD code, written as schemeID")
-    scheme_name: str | None = Field(
-        None,
-        description="Scheme written as schemeName, for example 'CR' in Oman (BTOM-015 / BTOM-018)",
-    )
-
-
 class EN16931ExtendedAddress(EN16931Address):
     """Postal address with a third line and a subdivision code."""
 
@@ -591,12 +598,9 @@ class EN16931ExtendedAddress(EN16931Address):
 
 
 class EN16931ExtendedParty(EN16931Party):
-    """Trading party with identifiers and the extended address."""
+    """Trading party with the extended address."""
 
     address: EN16931ExtendedAddress
-    identifiers: list[EN16931PartyIdentifier] = Field(
-        default_factory=list, description="Seller or buyer identifiers (BT-29 / BT-46)"
-    )
 
 
 class EN16931ExtendedLineItem(EN16931LineItem):
