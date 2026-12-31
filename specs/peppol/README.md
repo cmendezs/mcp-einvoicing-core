@@ -68,10 +68,10 @@ compile-input/verification references only, never as build output.
 
 | Tool | Version | Source | License | Retrieved | Used for |
 |---|---|---|---|---|---|
-| SchXslt2 | 1.11.2 | `https://codeberg.org/SchXslt/schxslt2/releases/download/v1.11.2/schxslt2-1.11.2.zip` | MIT (David Maus) | 2026-08-20 | Compiling `CEN-EN16931-UBL-3.0.20.sch` into a validating XSLT 3.0 stylesheet (`transpile.xsl`), run via `saxonche` (the `[xslt2]` extra core already depends on) — see `scripts/compile_en16931_base_schematron.py`. Not a runtime dependency; dev/CI-time only. |
+| SchXslt2 | 1.11.2 | `https://codeberg.org/SchXslt/schxslt2/releases/download/v1.11.2/schxslt2-1.11.2.zip` | MIT (David Maus) | 2026-08-20 | Compiling `CEN-EN16931-UBL-3.0.20.sch` into a validating XSLT 3.0 stylesheet (`transpile.xsl`), run via `saxonche` (the `[xslt2]` extra core already depends on) — see `scripts/compile_en16931_base_schematron.py`. Shipped in the wheel since 1.42.4 for `mcp-einvoicing-compile-rules`. |
 
-Vendored copy (with its own `LICENSE`) lives at `mcp-einvoicing-core/scripts/vendor/schxslt2-1.11.2/`,
-outside `specs/` since it is build tooling, not a normative spec. SchXslt2 is the maintained
+Vendored copy (with its own `LICENSE`) lives at `mcp-einvoicing-core/src/mcp_einvoicing_core/resources/schxslt2/`,
+outside `specs/` since it is tooling, not a normative spec. SchXslt2 is the maintained
 successor to the original SchXslt (`codeberg.org/SchXslt/schxslt`, now maintenance-mode-only); it
 targets XSLT 3.0, a strict superset of the XPath 2.0 our `.sch` files declare
 (`queryBinding="xslt2"`), so it compiles them without modification. Only used against

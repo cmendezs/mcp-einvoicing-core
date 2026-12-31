@@ -69,10 +69,15 @@ from mcp_einvoicing_core.download_rules import DownloadSpec, download_artefacts
 from mcp_einvoicing_core.en16931 import (
     EN16931Address,
     EN16931AllowanceCharge,
+    EN16931Attachment,
+    EN16931ExtendedInvoice,
+    EN16931ExtendedLineItem,
     EN16931Invoice,
+    EN16931ItemClassification,
     EN16931LineItem,
     EN16931Party,
     EN16931PaymentMeans,
+    EN16931SellerContact,
     EN16931Tax,
 )
 from mcp_einvoicing_core.en16931_codelist_tools import register_en16931_codelist_tools
@@ -100,6 +105,7 @@ from mcp_einvoicing_core.http_client import (
     OAuthValues,
     TokenCache,
 )
+from mcp_einvoicing_core.input_check import UnknownField, find_unknown_fields
 from mcp_einvoicing_core.models import (
     DocumentValidationResult,
     InvoiceDocument,
@@ -215,6 +221,19 @@ from mcp_einvoicing_core.profile_registry import (
 )
 from mcp_einvoicing_core.qr import generate_qr_png_base64
 from mcp_einvoicing_core.routing import RoutingIdentifier, RoutingIdValidationResult
+from mcp_einvoicing_core.rules_compiler import compile_schematron
+from mcp_einvoicing_core.rules_loader import (
+    RuleLoader,
+    RuleMessage,
+    RuleSetRun,
+    RulesUnavailableError,
+    load_rules,
+    read_rules_version,
+    rules_file,
+    rules_folder,
+    run_rule_set,
+)
+from mcp_einvoicing_core.safe_zip import UnsafeArchiveError, read_zip
 from mcp_einvoicing_core.schematron import (
     BaseJSONValidator,
     BaseStructuredValidator,
@@ -234,6 +253,8 @@ from mcp_einvoicing_core.wire_formats import (
     UBL_NSMAP,
     EN16931CIIParser,
     EN16931CIISerializer,
+    EN16931ExtendedUBLParser,
+    EN16931ExtendedUBLSerializer,
     EN16931UBLParser,
     EN16931UBLSerializer,
 )
@@ -251,7 +272,7 @@ from mcp_einvoicing_core.xml_utils import (
     xml_optional,
 )
 
-__version__ = "1.42.3"
+__version__ = "1.42.4"
 
 __all__ = [
     # Archive provider
@@ -303,6 +324,12 @@ __all__ = [
     "EN16931LineItem",
     "EN16931PaymentMeans",
     "EN16931Invoice",
+    # Optional EN 16931 / UBL fields
+    "EN16931ExtendedInvoice",
+    "EN16931ExtendedLineItem",
+    "EN16931ItemClassification",
+    "EN16931Attachment",
+    "EN16931SellerContact",
     # Structured document validation
     "BaseStructuredValidator",
     "BaseXSDValidator",
@@ -470,6 +497,24 @@ __all__ = [
     "EN16931UBLParser",
     "EN16931CIISerializer",
     "EN16931CIIParser",
+    "EN16931ExtendedUBLSerializer",
+    "EN16931ExtendedUBLParser",
+    # Operator-folder rule sets
+    "RuleLoader",
+    "RuleMessage",
+    "RuleSetRun",
+    "RulesUnavailableError",
+    "load_rules",
+    "read_rules_version",
+    "rules_file",
+    "rules_folder",
+    "run_rule_set",
+    "compile_schematron",
+    # Input checks and safe archive reading
+    "UnknownField",
+    "find_unknown_fields",
+    "UnsafeArchiveError",
+    "read_zip",
     "UBL_NSMAP",
     "CII_NSMAP",
     # QR code generation

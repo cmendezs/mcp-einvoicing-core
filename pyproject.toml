@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-einvoicing-core"
-version = "1.42.3"
+version = "1.42.4"
 description = "Base package for electronic invoicing MCP servers: compliance logic and signing keys stay yours, never a vendor's"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -74,6 +74,7 @@ dev = [
 [project.scripts]
 mcp-einvoicing-download-rules = "mcp_einvoicing_core.download_rules:main"
 mcp-einvoicing-signer = "mcp_einvoicing_core.signer_service:main"
+mcp-einvoicing-compile-rules = "mcp_einvoicing_core.rules_compiler:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcp_einvoicing_core"]
@@ -81,6 +82,8 @@ packages = ["src/mcp_einvoicing_core"]
 [tool.hatch.build.targets.sdist]
 exclude = [
     "tests/",
+    # Reference files of mixed or unconfirmed redistribution rights.
+    "specs/",
     ".env*",
     ".DS_Store",
 ]

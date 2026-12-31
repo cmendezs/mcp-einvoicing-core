@@ -926,6 +926,56 @@ class TaxIdentifier(BaseModel):
             return False, "Saudi VAT number must be 15 digits, starting and ending with 3."
         return True, ""
 
+    # --- Croatia ---
+
+    @staticmethod
+    def validate_hr_oib(identifier: str) -> tuple[bool, str]:
+        """Validate a Croatian OIB (personal identification number).
+
+        11 digits, the last one an ISO 7064 MOD 11,10 check digit, as the
+        ``u:ctrlOIB`` function of the Croatian eRacun Schematron computes it.
+        The VAT identifier is ``HR`` followed by the OIB.
+
+        Args:
+            identifier: Raw OIB without the ``HR`` prefix. Surrounding
+                whitespace is stripped.
+
+        Returns:
+            ``(True, "")`` on success, ``(False, error_message)`` on failure.
+        """
+        oib = identifier.strip()
+        if not re.fullmatch(r"[0-9]{11}", oib):
+            return False, "OIB must be exactly 11 digits, without a country prefix."
+        remainder = 10
+        for digit in oib[:10]:
+            remainder = ((remainder + int(digit)) % 10 or 10) * 2 % 11
+        if (11 - remainder) % 10 != int(oib[10]):
+            return False, "OIB check digit does not match."
+        return True, ""
+
+    # --- Romania ---
+
+    @staticmethod
+    def validate_ro_cui(identifier: str) -> tuple[bool, str]:
+        """Validate the format of a Romanian CUI / CIF.
+
+        Checks an optional ``RO`` prefix followed by 1 to 10 digits. No check
+        digit is verified.
+
+        ``[NEED: official CUI check-digit algorithm]`` before this validator
+        asserts anything beyond the format.
+
+        Args:
+            identifier: Raw CUI. Surrounding whitespace is stripped and the
+                prefix is accepted in either case.
+
+        Returns:
+            ``(True, "")`` on success, ``(False, error_message)`` on failure.
+        """
+        if not re.fullmatch(r"(RO)?[0-9]{1,10}", identifier.strip().upper()):
+            return False, "CUI must be 1 to 10 digits, with an optional RO prefix."
+        return True, ""
+
 
 class PartyAddress(BaseModel):
     """Postal address of a party's registered office.

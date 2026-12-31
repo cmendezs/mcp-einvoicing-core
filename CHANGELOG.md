@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.42.4] - 2026-12-31
+
+All additions are opt-in. The existing serialisers, parsers and models are unchanged.
+
+### Added
+- Rule sets from operator folders, for rules that may not be redistributed: `load_rules`, `run_rule_set`, `RuleSetRun`, `RuleMessage`, `rules_folder`, `rules_file`, `read_rules_version`, `RulesUnavailableError`. A missing folder, file or version gives `unavailable`, never a pass.
+- `mcp-einvoicing-compile-rules` command and `compile_schematron`: compile `.sch` files into a rules folder. The SchXslt2 transpiler (MIT) is now shipped in the wheel.
+- `find_unknown_fields`: reports unknown or misspelled input fields at any depth. Models still ignore them.
+- `TaxIdentifier.validate_hr_oib` (ISO 7064 MOD 11,10) and `TaxIdentifier.validate_ro_cui` (format only, no check digit).
+- `EN16931ExtendedInvoice` with `EN16931ExtendedUBLSerializer` and `EN16931ExtendedUBLParser`: `UBLExtensions`, `IssueTime`, `CopyIndicator`, `SellerContact`, item classification (BT-158), several notes, BT-8, BT-33, tax representative (BG-11) and attachments (BG-24). The CII serialiser writes none of these.
+- `read_zip`: in-memory ZIP reading with path, symlink, entry count and size limits.
+
 ## [1.42.3] - 2026-12-31
 
 ### Fixed

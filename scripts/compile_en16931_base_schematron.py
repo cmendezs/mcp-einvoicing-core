@@ -4,12 +4,13 @@ Not shipped in the wheel and not run at install time. Regenerates the bundled
 artefact at src/mcp_einvoicing_core/resources/schematron/en16931_base/ from
 the vendored .sch source in specs/en16931/ (CEN EN 16931 validation artefacts 1.3.17).
 
-Compiler: SchXslt2 (MIT, David Maus), vendored at scripts/vendor/schxslt2-*/.
+Compiler: SchXslt2 (MIT, David Maus), shipped at
+src/mcp_einvoicing_core/resources/schxslt2/.
 Provenance for both the .sch input and the SchXslt2 compiler is documented in
 specs/peppol/README.md.
 
 Runtime dependency: saxonche only (the [xslt2] extra core already ships).
-SchXslt2 itself is dev-tooling, never imported at runtime.
+To compile an operator's own rule files, use mcp-einvoicing-compile-rules.
 
 Only the CEN base file is compiled here. The Peppol overlay
 (PEPPOL-EN16931-UBL-*.sch) has no confirmed redistribution rights and
@@ -26,6 +27,7 @@ from pathlib import Path
 
 _CORE_ROOT = Path(__file__).resolve().parent.parent
 _SCH_SOURCE = _CORE_ROOT / "specs" / "en16931" / "CEN-EN16931-UBL-1.3.17.sch"
+_TRANSPILER = _CORE_ROOT / "src" / "mcp_einvoicing_core" / "resources" / "schxslt2" / "transpile.xsl"
 _OUTPUT_XSLT = (
     _CORE_ROOT
     / "src"
@@ -35,17 +37,6 @@ _OUTPUT_XSLT = (
     / "en16931_base"
     / "CEN-EN16931-UBL.xslt"
 )
-
-
-def _find_transpiler() -> Path:
-    """Locate the vendored SchXslt2 transpile.xsl, whichever version is present."""
-    candidates = sorted(_CORE_ROOT.glob("scripts/vendor/schxslt2-*/transpile.xsl"))
-    if not candidates:
-        raise FileNotFoundError(
-            "No vendored SchXslt2 transpile.xsl found under scripts/vendor/schxslt2-*/. "
-            "See specs/peppol/README.md 'Build tooling' for the source to fetch."
-        )
-    return candidates[-1]
 
 
 def compile_en16931_base() -> int:
@@ -68,21 +59,15 @@ def compile_en16931_base() -> int:
         print(f"ERROR: Schematron source not found: {_SCH_SOURCE}")
         return 1
 
-    try:
-        transpiler = _find_transpiler()
-    except FileNotFoundError as exc:
-        print(f"ERROR: {exc}")
-        return 1
-
     print(f"  [source]     {_SCH_SOURCE}")
-    print(f"  [transpiler] {transpiler}")
+    print(f"  [transpiler] {_TRANSPILER}")
 
     _OUTPUT_XSLT.parent.mkdir(parents=True, exist_ok=True)
 
     with PySaxonProcessor(license=False) as proc:
         xslt30 = proc.new_xslt30_processor()
         try:
-            executable = xslt30.compile_stylesheet(stylesheet_file=str(transpiler))
+            executable = xslt30.compile_stylesheet(stylesheet_file=str(_TRANSPILER))
         except Exception as exc:  # noqa: BLE001 - reported to the operator, not swallowed
             print(f"ERROR: failed to compile SchXslt2 transpiler: {exc}")
             return 1

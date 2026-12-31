@@ -77,7 +77,9 @@ line should supply an explicit 0 rather than rely on omission.
 
 from __future__ import annotations
 
-from datetime import date
+import base64
+import binascii
+from datetime import date, time
 from decimal import Decimal
 from typing import Annotated, ClassVar
 
@@ -489,3 +491,101 @@ class EN16931Invoice(BaseModel):
     @classmethod
     def upper_currency(cls, v: str | None) -> str | None:
         return v.upper() if v else v
+
+
+# ---------------------------------------------------------------------------
+# Optional UBL fields
+#
+# Kept in subclasses so that the base models, and every package built on them,
+# keep their fields and their output. Use these with
+# ``EN16931ExtendedUBLSerializer`` and ``EN16931ExtendedUBLParser``; the base
+# serialisers write none of the fields below.
+# ---------------------------------------------------------------------------
+
+
+class EN16931ItemClassification(BaseModel):
+    """Item classification identifier (BT-158)."""
+
+    code: str = Field(..., description="Classification code (BT-158)")
+    list_id: str = Field(..., description="Classification scheme (BT-158-1)")
+    list_version_id: str | None = Field(None, description="Scheme version (BT-158-2)")
+
+
+class EN16931Attachment(BaseModel):
+    """Additional supporting document (BG-24)."""
+
+    id: str = Field(..., description="Supporting document reference (BT-122)")
+    description: str | None = Field(None, description="Document description (BT-123)")
+    document_type_code: str | None = Field(
+        None, description="cbc:DocumentTypeCode, for example '130' for BT-18"
+    )
+    external_uri: str | None = Field(None, description="External document location (BT-124)")
+    content_base64: str | None = Field(None, description="Attached document, base64 (BT-125)")
+    mime_code: str | None = Field(None, description="MIME code of the attachment (BT-125-1)")
+    filename: str | None = Field(None, description="File name of the attachment (BT-125-2)")
+
+    @model_validator(mode="after")
+    def _check_content(self) -> EN16931Attachment:
+        if self.content_base64 is not None:
+            if not (self.mime_code and self.filename):
+                raise ValueError("An attached document needs mime_code and filename.")
+            try:
+                base64.b64decode("".join(self.content_base64.split()), validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError("content_base64 is not valid base64.") from exc
+        return self
+
+
+class EN16931SellerContact(BaseModel):
+    """``cac:AccountingSupplierParty/cac:SellerContact``.
+
+    Distinct from the seller contact point (BG-6, the ``contact_*`` fields of
+    ``EN16931Party``). Croatia names the invoice operator and their OIB here.
+    """
+
+    id: str | None = Field(None, description="Contact identifier")
+    name: str | None = Field(None, description="Contact name")
+
+
+class EN16931ExtendedLineItem(EN16931LineItem):
+    """Invoice line with item classifications."""
+
+    classifications: list[EN16931ItemClassification] = Field(
+        default_factory=list, description="Item classification identifiers (BT-158)"
+    )
+
+
+class EN16931ExtendedInvoice(EN16931Invoice):
+    """``EN16931Invoice`` with further EN 16931 and UBL fields."""
+
+    issue_time: time | None = Field(None, description="cbc:IssueTime")
+    copy_indicator: bool | None = Field(None, description="cbc:CopyIndicator")
+    additional_notes: list[str] = Field(
+        default_factory=list, description="Notes after the first one in `note` (BT-22)"
+    )
+    tax_point_date_code: str | None = Field(
+        None, description="VAT point date code (BT-8), cac:InvoicePeriod/cbc:DescriptionCode"
+    )
+    seller_additional_legal_info: str | None = Field(
+        None, description="Seller additional legal information (BT-33)"
+    )
+    seller_contact: EN16931SellerContact | None = None
+    tax_representative: EN16931Party | None = Field(
+        None, description="Seller tax representative (BG-11): name, address and VAT number"
+    )
+    attachments: list[EN16931Attachment] = Field(
+        default_factory=list, description="Supporting documents (BG-24)"
+    )
+    ubl_extensions: list[str] = Field(
+        default_factory=list,
+        description="XML of each element placed in its own ext:ExtensionContent",
+    )
+    line_items: list[EN16931ExtendedLineItem] = Field(  # type: ignore[assignment]
+        default_factory=list, description="Invoice lines (BG-25)"
+    )
+
+    @model_validator(mode="after")
+    def _check_notes(self) -> EN16931ExtendedInvoice:
+        if self.additional_notes and not self.note:
+            raise ValueError("additional_notes needs note: put the first note there.")
+        return self

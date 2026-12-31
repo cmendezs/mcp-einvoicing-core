@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.42.4] - 2026-12-31
+
+- Adds opt-in features: rule sets from operator folders with a compile command, an unknown-field check, Croatian and Romanian identifier validators, extended UBL invoice classes and safe ZIP reading. Existing output is unchanged.
+
 ### [1.42.3] - 2026-12-31
 
 - Makes the CII output valid against the UN/CEFACT D16B schema and reads charges, billing periods, preceding invoices and accounting references from their correct places. The XML of every CII document changes.

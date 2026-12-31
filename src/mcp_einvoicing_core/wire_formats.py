@@ -5,6 +5,8 @@ a parser (XML bytes → model):
 
     EN16931UBLSerializer   — EN16931Invoice → UBL 2.1 Invoice / CreditNote XML
     EN16931UBLParser       — UBL 2.1 Invoice / CreditNote XML → EN16931Invoice
+    EN16931ExtendedUBLSerializer / EN16931ExtendedUBLParser
+                           — the same with the fields of EN16931ExtendedInvoice
     EN16931CIISerializer   — EN16931Invoice → CII CrossIndustryInvoice XML
     EN16931CIIParser       — CII CrossIndustryInvoice XML → EN16931Invoice
 
@@ -31,7 +33,7 @@ Design principles:
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
 from lxml import etree
@@ -39,10 +41,15 @@ from lxml import etree
 from mcp_einvoicing_core.en16931 import (
     EN16931Address,
     EN16931AllowanceCharge,
+    EN16931Attachment,
+    EN16931ExtendedInvoice,
+    EN16931ExtendedLineItem,
     EN16931Invoice,
+    EN16931ItemClassification,
     EN16931LineItem,
     EN16931Party,
     EN16931PaymentMeans,
+    EN16931SellerContact,
     EN16931Tax,
 )
 from mcp_einvoicing_core.exceptions import DocumentGenerationError
@@ -1667,4 +1674,291 @@ class EN16931CIIParser:
             standard_article_id=std_id,
             standard_article_id_scheme=std_scheme,
             line_allowances=line_allowances,
+        )
+
+
+# ---------------------------------------------------------------------------
+# UBL 2.1 with the optional fields of EN16931ExtendedInvoice
+# ---------------------------------------------------------------------------
+
+_EXT = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2"
+
+# Element order of the UBL 2.1 schemas, limited to what these classes and
+# their base classes write. An element is inserted before the first one that
+# must follow it.
+_ROOT_ORDER = (
+    "UBLExtensions", "CustomizationID", "ProfileID", "ID", "CopyIndicator", "UUID",
+    "IssueDate", "IssueTime", "DueDate", "TaxPointDate", "InvoiceTypeCode",
+    "CreditNoteTypeCode", "Note", "DocumentCurrencyCode", "TaxCurrencyCode",
+    "BuyerReference", "InvoicePeriod", "OrderReference", "BillingReference",
+    "ContractDocumentReference", "AdditionalDocumentReference", "ProjectReference",
+    "AccountingSupplierParty", "AccountingCustomerParty", "TaxRepresentativeParty",
+    "Delivery", "PaymentMeans", "PaymentTerms", "AllowanceCharge", "TaxTotal",
+    "LegalMonetaryTotal", "InvoiceLine", "CreditNoteLine",
+)  # fmt: skip
+_ITEM_ORDER = (
+    "Description", "Name", "BuyersItemIdentification", "SellersItemIdentification",
+    "StandardItemIdentification", "CommodityClassification", "ClassifiedTaxCategory",
+)  # fmt: skip
+
+
+def _insert_in_order(
+    parent: etree._Element, element: etree._Element, order: tuple[str, ...]
+) -> None:
+    """Place *element* under *parent*, keeping the schema sequence *order*."""
+    rank = order.index(etree.QName(element).localname)
+    for position, child in enumerate(parent):
+        name = etree.QName(child).localname
+        if name in order and order.index(name) > rank:
+            parent.insert(position, element)
+            return
+    parent.append(element)
+
+
+def _new(ns: str, local: str, text: str | None = None) -> etree._Element:
+    el = etree.Element(_q(ns, local))
+    if text is not None:
+        el.text = text
+    return el
+
+
+class EN16931ExtendedUBLSerializer(EN16931UBLSerializer):
+    """UBL 2.1 serialiser for :class:`EN16931ExtendedInvoice`.
+
+    A field that is not set adds nothing, so an invoice without any of them is
+    written as :class:`EN16931UBLSerializer` writes it, except that
+    ``BuyersItemIdentification`` comes before ``SellersItemIdentification``
+    as the UBL schema requires.
+
+    Country subclasses override ``_get_ubl_extensions`` to build their own
+    extension elements.
+    """
+
+    def _get_ubl_extensions(self, invoice: EN16931ExtendedInvoice) -> list[etree._Element]:
+        """Return the elements to place in ``ext:UBLExtensions``, one per extension."""
+        elements = []
+        for xml in invoice.ubl_extensions:
+            try:
+                elements.append(safe_fromstring(xml.encode("utf-8")))
+            except (etree.XMLSyntaxError, ValueError) as exc:
+                raise DocumentGenerationError(f"ubl_extensions is not valid XML: {exc}") from exc
+        return elements
+
+    def _build_root(self, invoice: EN16931Invoice) -> etree._Element:
+        if not isinstance(invoice, EN16931ExtendedInvoice):
+            raise DocumentGenerationError(f"{type(self).__name__} needs an EN16931ExtendedInvoice.")
+        root = super()._build_root(invoice)
+
+        def add(element: etree._Element) -> None:
+            _insert_in_order(root, element, _ROOT_ORDER)
+
+        extensions = self._get_ubl_extensions(invoice)
+        if extensions:
+            wrapper = etree.Element(_q(_EXT, "UBLExtensions"), nsmap={"ext": _EXT})
+            for element in extensions:
+                extension = _sub(wrapper, _EXT, "UBLExtension")
+                _sub(extension, _EXT, "ExtensionContent").append(element)
+            add(wrapper)
+        if invoice.copy_indicator is not None:
+            add(_new(_CBC, "CopyIndicator", "true" if invoice.copy_indicator else "false"))
+        if invoice.issue_time is not None:
+            add(_new(_CBC, "IssueTime", invoice.issue_time.replace(microsecond=0).isoformat()))
+        for note in invoice.additional_notes:
+            if note:
+                add(_new(_CBC, "Note", note))
+        if invoice.tax_point_date_code:
+            period = root.find(_q(_CAC, "InvoicePeriod"))
+            if period is None:
+                period = _new(_CAC, "InvoicePeriod")
+                add(period)
+            _sub(period, _CBC, "DescriptionCode", invoice.tax_point_date_code)
+        for attachment in invoice.attachments:
+            add(self._build_attachment(attachment))
+
+        supplier = root.find(_q(_CAC, "AccountingSupplierParty"))
+        if supplier is not None:
+            if invoice.seller_additional_legal_info:
+                legal = supplier.find(f"{_q(_CAC, 'Party')}/{_q(_CAC, 'PartyLegalEntity')}")
+                if legal is not None:
+                    _sub(legal, _CBC, "CompanyLegalForm", invoice.seller_additional_legal_info)
+            contact = invoice.seller_contact
+            if contact and (contact.id or contact.name):
+                el = _sub(supplier, _CAC, "SellerContact")
+                _sub_opt(el, _CBC, "ID", contact.id)
+                _sub_opt(el, _CBC, "Name", contact.name)
+
+        if invoice.tax_representative:
+            add(self._build_tax_representative(invoice.tax_representative))
+
+        self._complete_lines(root, invoice)
+        return root
+
+    @staticmethod
+    def _build_attachment(attachment: EN16931Attachment) -> etree._Element:
+        reference = _new(_CAC, "AdditionalDocumentReference")
+        _sub(reference, _CBC, "ID", attachment.id)
+        _sub_opt(reference, _CBC, "DocumentTypeCode", attachment.document_type_code)
+        _sub_opt(reference, _CBC, "DocumentDescription", attachment.description)
+        if attachment.content_base64 is not None or attachment.external_uri:
+            body = _sub(reference, _CAC, "Attachment")
+            if attachment.content_base64 is not None:
+                binary = _sub(
+                    body,
+                    _CBC,
+                    "EmbeddedDocumentBinaryObject",
+                    "".join(attachment.content_base64.split()),
+                )
+                binary.set("mimeCode", attachment.mime_code or "")
+                binary.set("filename", attachment.filename or "")
+            if attachment.external_uri:
+                external = _sub(body, _CAC, "ExternalReference")
+                _sub(external, _CBC, "URI", attachment.external_uri)
+        return reference
+
+    def _build_tax_representative(self, party: EN16931Party) -> etree._Element:
+        element = _new(_CAC, "TaxRepresentativeParty")
+        _sub(_sub(element, _CAC, "PartyName"), _CBC, "Name", party.name)
+        self._build_address(element, party.address)
+        for company_id, scheme_code in self._get_party_tax_schemes(party):
+            registration = _sub(element, _CAC, "PartyTaxScheme")
+            _sub(registration, _CBC, "CompanyID", company_id)
+            _sub(_sub(registration, _CAC, "TaxScheme"), _CBC, "ID", scheme_code)
+        return element
+
+    @staticmethod
+    def _complete_lines(root: etree._Element, invoice: EN16931ExtendedInvoice) -> None:
+        lines = root.findall(_q(_CAC, "InvoiceLine")) or root.findall(_q(_CAC, "CreditNoteLine"))
+        for element, line in zip(lines, invoice.line_items, strict=True):
+            item = element.find(_q(_CAC, "Item"))
+            if item is None:
+                continue
+            buyers = item.find(_q(_CAC, "BuyersItemIdentification"))
+            if buyers is not None:
+                item.remove(buyers)
+                _insert_in_order(item, buyers, _ITEM_ORDER)
+            for classification in line.classifications:
+                wrapper = _new(_CAC, "CommodityClassification")
+                code = _sub(wrapper, _CBC, "ItemClassificationCode", classification.code)
+                code.set("listID", classification.list_id)
+                if classification.list_version_id:
+                    code.set("listVersionID", classification.list_version_id)
+                _insert_in_order(item, wrapper, _ITEM_ORDER)
+
+
+class EN16931ExtendedUBLParser(EN16931UBLParser):
+    """UBL 2.1 parser that returns an :class:`EN16931ExtendedInvoice`.
+
+    A country parser sets ``_invoice_model`` to its own subclass.
+    """
+
+    _invoice_model: type[EN16931ExtendedInvoice] = EN16931ExtendedInvoice
+
+    def parse(self, xml_bytes: bytes) -> EN16931ExtendedInvoice:
+        return self._extract(safe_fromstring(xml_bytes))
+
+    def _extract(self, root: etree._Element) -> EN16931ExtendedInvoice:
+        base = super()._extract(root)
+        is_credit_note = etree.QName(root.tag).localname == "CreditNote"
+        ns = {"cbc": _CBC, "cac": _CAC, "ext": _EXT}
+
+        def text(element: etree._Element, path: str) -> str | None:
+            found = element.find(path, ns)
+            value = found.text.strip() if found is not None and found.text else ""
+            return value or None
+
+        notes = [n.text.strip() for n in root.findall("cbc:Note", ns) if n.text and n.text.strip()]
+        issue_time = text(root, "cbc:IssueTime")
+        copy = text(root, "cbc:CopyIndicator")
+
+        contact_el = root.find("cac:AccountingSupplierParty/cac:SellerContact", ns)
+        contact = (
+            EN16931SellerContact(id=text(contact_el, "cbc:ID"), name=text(contact_el, "cbc:Name"))
+            if contact_el is not None
+            else None
+        )
+
+        representative = None
+        rep_el = root.find("cac:TaxRepresentativeParty", ns)
+        if rep_el is not None:
+            vat_id = next(
+                (
+                    text(r, "cbc:CompanyID")
+                    for r in rep_el.findall("cac:PartyTaxScheme", ns)
+                    if (text(r, "cac:TaxScheme/cbc:ID") or "").upper() == "VAT"
+                ),
+                None,
+            )
+            representative = EN16931Party.model_validate(
+                {
+                    "name": text(rep_el, "cac:PartyName/cbc:Name") or "",
+                    "address": self._parse_address(rep_el.find("cac:PostalAddress", ns)),
+                    "vat_id": vat_id,
+                }
+            )
+
+        attachments = []
+        for reference in root.findall("cac:AdditionalDocumentReference", ns):
+            # In a credit note, type 50 without a file is the project reference (BT-11).
+            if (
+                is_credit_note
+                and text(reference, "cbc:DocumentTypeCode") == "50"
+                and reference.find("cac:Attachment", ns) is None
+            ):
+                continue
+            binary = reference.find("cac:Attachment/cbc:EmbeddedDocumentBinaryObject", ns)
+            attachments.append(
+                EN16931Attachment(
+                    id=text(reference, "cbc:ID") or "",
+                    description=text(reference, "cbc:DocumentDescription"),
+                    document_type_code=text(reference, "cbc:DocumentTypeCode"),
+                    external_uri=text(reference, "cac:Attachment/cac:ExternalReference/cbc:URI"),
+                    content_base64=(binary.text or "").strip() if binary is not None else None,
+                    mime_code=binary.get("mimeCode") if binary is not None else None,
+                    filename=binary.get("filename") if binary is not None else None,
+                )
+            )
+
+        extensions = [
+            etree.tostring(child, encoding="unicode", with_tail=False)
+            for content in root.findall(
+                "ext:UBLExtensions/ext:UBLExtension/ext:ExtensionContent", ns
+            )
+            for child in content.iterchildren(tag=etree.Element)
+        ]
+
+        line_tag = "cac:CreditNoteLine" if is_credit_note else "cac:InvoiceLine"
+        lines = []
+        for element, line in zip(root.findall(line_tag, ns), base.line_items, strict=True):
+            classifications = [
+                EN16931ItemClassification(
+                    code=(code.text or "").strip(),
+                    list_id=code.get("listID", ""),
+                    list_version_id=code.get("listVersionID"),
+                )
+                for code in element.findall(
+                    "cac:Item/cac:CommodityClassification/cbc:ItemClassificationCode", ns
+                )
+            ]
+            lines.append(
+                EN16931ExtendedLineItem(**line.model_dump(), classifications=classifications)
+            )
+
+        return self._invoice_model.model_validate(
+            {
+                **base.model_dump(exclude={"line_items"}),
+                "line_items": [line.model_dump() for line in lines],
+                "issue_time": time.fromisoformat(issue_time) if issue_time else None,
+                "copy_indicator": copy in ("true", "1") if copy else None,
+                "note": notes[0] if notes else None,
+                "additional_notes": notes[1:],
+                "tax_point_date_code": text(root, "cac:InvoicePeriod/cbc:DescriptionCode"),
+                "seller_additional_legal_info": text(
+                    root,
+                    "cac:AccountingSupplierParty/cac:Party/cac:PartyLegalEntity/cbc:CompanyLegalForm",
+                ),
+                "seller_contact": contact,
+                "tax_representative": representative,
+                "attachments": attachments,
+                "ubl_extensions": extensions,
+            }
         )
