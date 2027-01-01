@@ -991,6 +991,15 @@ _INTERNAL_REFERENCE_PATTERNS: tuple[tuple[str, str], ...] = (
     ),
     (r"sub-agents/", "a sub-agent directory that lives only in the private orchestration repo"),
     (r"\.claude/skills/", "a skill directory that lives only in the private orchestration repo"),
+    # The same skills at a top-level `skills/` folder. Only these skill names
+    # are matched, so a public repo's own `skills/` folder is not flagged.
+    # The `.claude/` lookbehind leaves the old location to the pattern above.
+    (
+        r"(?<![\w-])(?<!\.claude/)skills/"
+        r"(?:audit-[a-z]{2}|audit-gate|create-country|modify-core|modify-country|publish)"
+        r"/SKILL\.md\b",
+        "a skill file that lives only in the private orchestration repo",
+    ),
     (
         r"audit/\d{4}-\d{2}-audit-[a-z]+\.md",
         "a dated audit report that lives only in the private orchestration repo",

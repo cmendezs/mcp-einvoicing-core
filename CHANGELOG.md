@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.44.3] - 2027-01-01
+
+No API change and no change to generated XML.
+
+### Changed
+- `run_check_no_internal_references` (CHECK_PUBLIC_HYGIENE) flags more citations of files that are not part of the public repositories.
+
 ## [1.44.2] - 2026-12-31
 
 The same invoice gives the same XML as with 1.44.1. All new fields are on `EN16931PintInvoice` and its own classes.

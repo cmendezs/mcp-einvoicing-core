@@ -255,6 +255,39 @@ class TestCheckNoInternalReferences:
         symbols = {f.symbol for f in result.findings}
         assert symbols == {"NOTES.md:2", "NOTES.md:4"}
 
+    @pytest.mark.parametrize(
+        "cited_path",
+        [
+            "skills/audit-fr/SKILL.md",
+            "skills/audit-gate/SKILL.md",
+            "skills/create-country/SKILL.md",
+            "skills/modify-core/SKILL.md",
+            "skills/modify-country/SKILL.md",
+            "skills/publish/SKILL.md",
+            "../../skills/publish/SKILL.md",
+        ],
+    )
+    def test_private_skill_at_top_level_is_blocking(self, tmp_path: Path, cited_path: str) -> None:
+        _init_git_repo(tmp_path)
+        (tmp_path / "README.md").write_text(f"See {cited_path} for the procedure.\n")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+        result = run_check_no_internal_references(repo_root=tmp_path)
+
+        assert result.blocking_count == 1
+
+    def test_unrelated_skills_and_agents_md_are_allowed(self, tmp_path: Path) -> None:
+        _init_git_repo(tmp_path)
+        (tmp_path / "README.md").write_text(
+            "See AGENTS.md, skills/, skills/create-invoice/SKILL.md,\n"
+            "skills/audit-log/SKILL.md and my-skills/publish/SKILL.md.\n"
+        )
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+        result = run_check_no_internal_references(repo_root=tmp_path)
+
+        assert result.blocking_count == 0
+
     def test_audit_vs_core_py_is_self_excluded(self, tmp_path: Path) -> None:
         _init_git_repo(tmp_path)
         audit_dir = tmp_path / "audit"
