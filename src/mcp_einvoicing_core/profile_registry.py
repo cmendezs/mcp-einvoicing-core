@@ -12,7 +12,7 @@ Usage in a country package (e.g. at the bottom of models/zugferd.py):
     profile_registry.register("DE", "MINIMUM",  "CII",
         "urn:factur-x.eu:1p0:minimum")
     profile_registry.register("DE", "EN_16931", "CII",
-        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:en16931")
+        "urn:cen.eu:en16931:2017")
     profile_registry.register("DE", "XRECHNUNG", "CII",
         "urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_2.3")
     profile_registry.register("DE", "XRECHNUNG", "UBL",

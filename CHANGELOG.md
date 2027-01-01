@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.45.0] - 2027-01-01
+
+Changes for Factur-X 1.10 / ZUGFeRD 2.6. No change to the XML written by the serializers, and no change to existing signatures.
+
+### Added
+- `PDFEmbedder.embed(..., xmp_version=...)` sets `fx:Version` in the XMP metadata. The default stays `"1.0"`; an XRechnung hybrid states `"3.0"`.
+
+### Changed
+- `PDFEmbedder.embed` writes the MIME type of the embedded file as `text/xml` and adds `ModDate` to its `Params`.
+
+### Fixed
+- The CII parser reads the net unit price (BT-146) and its base quantity from the price without `TypeCode` when a line carries several, as the Factur-X EXTENDED profile allows.
+- The embedded file MIME type was escaped twice (`application#2Fxml`).
+- Docstring examples give `urn:cen.eu:en16931:2017` as the BT-24 value of the EN 16931 profile.
+
 ## [1.44.3] - 2027-01-01
 
 No API change and no change to generated XML.

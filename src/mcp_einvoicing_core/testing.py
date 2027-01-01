@@ -11,7 +11,7 @@ Country packages call the factory in their conftest.py:
     @pytest.fixture
     def minimal_invoice():
         return InvoiceFixtureFactory.invoice(
-            profile_urn="urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:en16931",
+            profile_urn="urn:cen.eu:en16931:2017",
         )
 
 Country packages that extend EN16931Invoice (e.g. ZUGFeRDInvoice) should

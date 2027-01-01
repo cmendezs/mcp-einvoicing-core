@@ -8,8 +8,10 @@ any other format that delivers a hybrid PDF/XML invoice.
 PDF/A-3 conformance requirements (ISO 19005-3):
   - The XML attachment is stored as an EmbeddedFile stream with /Type /EmbeddedFile.
   - The file specification includes /AFRelationship set to /Alternative (ZUGFeRD/Factur-X)
-    or /Source (for reference copies).
-    [Unverified: confirm correct AFRelationship for ZUGFeRD 2.3 vs XRechnung]
+    or /Source (for reference copies). Factur-X 1.10 / ZUGFeRD 2.6 (chapter
+    5.3.1) requires /Data for MINIMUM and BASIC WL; for BASIC, EN 16931 and
+    EXTENDED, Germany allows only /Alternative (also required for XRECHNUNG)
+    and France allows /Data, /Source or /Alternative.
   - The document catalog's /AF array references the file specification.
   - The document catalog's /Names/EmbeddedFiles name tree also lists the file.
   - XMP metadata must include the Factur-X extension schema entry: both the
@@ -42,6 +44,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +124,8 @@ _FX_XMLNS_ATTR_RE = re.compile(r'xmlns:fx="' + re.escape(_FX_NS) + r'"')
 
 # Canonical hybrid-PDF XML attachment filenames, in lookup order.
 # The first two are confirmed against the "Filename" codelist in
-# mcp-einvoicing-de/specs/documentation/zugferd/2_EN16931 code lists values
-# v17b...xlsx (verified 2026-08-21): factur-x.xml and xrechnung.xml are the
-# only two hybrid-invoice filenames in the current Factur-X 1.09.2 codelist
+# EN 16931 code lists v18 published with Factur-X 1.10.0 / ZUGFeRD 2.6:
+# factur-x.xml and xrechnung.xml are its only two hybrid-invoice filenames
 # ("order-x.xml" also exists there but is for Order-X, out of scope for an
 # invoicing package). The trailing two are ZUGFeRD 1.x legacy filenames
 # absorbed from DE's own fallback loop (_ZUGFERD_ATTACHMENT_FILENAMES),
@@ -137,7 +139,7 @@ CANONICAL_HYBRID_PDF_FILENAMES: tuple[str, ...] = (
 )
 
 
-def _build_xmp_rdf_block(filename: str, profile: str) -> str:
+def _build_xmp_rdf_block(filename: str, profile: str, version: str) -> str:
     """Build the Factur-X rdf:Description block to inject into XMP metadata.
 
     Returns a string fragment (not a complete XMP document) that can be
@@ -149,12 +151,14 @@ def _build_xmp_rdf_block(filename: str, profile: str) -> str:
         f"      <fx:ConformanceLevel>{profile}</fx:ConformanceLevel>\n"
         f"      <fx:DocumentFileName>{filename}</fx:DocumentFileName>\n"
         f"      <fx:DocumentType>INVOICE</fx:DocumentType>\n"
-        f"      <fx:Version>1.0</fx:Version>\n"
+        f"      <fx:Version>{version}</fx:Version>\n"
         f"    </rdf:Description>"
     )
 
 
-def _inject_xmp_description(existing_xmp: bytes, filename: str, profile: str) -> bytes:
+def _inject_xmp_description(
+    existing_xmp: bytes, filename: str, profile: str, version: str
+) -> bytes:
     """Inject the Factur-X XMP blocks into existing XMP metadata.
 
     Inserts both the pdfaExtension:schemas declaration block (registering fx:
@@ -169,7 +173,7 @@ def _inject_xmp_description(existing_xmp: bytes, filename: str, profile: str) ->
      The block shape is confirmed against a real sample, but this module has
      not itself been run through a validator.]
     """
-    rdf_block = _build_xmp_rdf_block(filename, profile)
+    rdf_block = _build_xmp_rdf_block(filename, profile, version)
     combined = f"{_FX_EXTENSION_SCHEMA_BLOCK}\n{rdf_block}"
     try:
         xmp_str = existing_xmp.decode("utf-8", errors="replace")
@@ -213,6 +217,7 @@ class PDFEmbedder:
         filename: str = "factur-x.xml",
         afrelationship: str = "Alternative",
         xmp_profile: str | None = None,
+        xmp_version: str = "1.0",
     ) -> bytes:
         """Attach *xml_bytes* to *pdf_bytes* as a PDF/A-3 embedded file.
 
@@ -226,10 +231,15 @@ class PDFEmbedder:
                             codelist, see CANONICAL_HYBRID_PDF_FILENAMES).
             afrelationship: PDF/A-3 AFRelationship value (without leading slash).
                             "Alternative" is correct for ZUGFeRD and Factur-X.
-                            [Unverified: confirm against ZUGFeRD 2.3 spec section 7.3]
+                            MINIMUM and BASIC WL require "Data" (see the module
+                            docstring).
             xmp_profile:    Factur-X ConformanceLevel string for XMP metadata
                             (e.g. "EN 16931", "MINIMUM", "EXTENDED").  When None,
                             XMP metadata is not modified.
+            xmp_version:    fx:Version written to the XMP metadata. "1.0" for the
+                            Factur-X profiles; an XRECHNUNG hybrid states the
+                            XRechnung version, e.g. "3.0". Ignored when
+                            *xmp_profile* is None.
 
         Returns:
             Modified PDF bytes with the XML attachment.
@@ -251,8 +261,10 @@ class PDFEmbedder:
             # ── 1. Embedded file stream ───────────────────────────────────────
             ef_stream = pdf.make_stream(xml_bytes)
             ef_stream["/Type"] = Name("/EmbeddedFile")
-            ef_stream["/Subtype"] = Name("/application#2Fxml")
-            ef_stream["/Params"] = Dictionary(Size=len(xml_bytes))
+            # pikepdf escapes the "/" itself when writing the name.
+            ef_stream["/Subtype"] = Name("/text/xml")
+            mod_date = datetime.now(UTC).strftime("D:%Y%m%d%H%M%SZ")
+            ef_stream["/Params"] = Dictionary(Size=len(xml_bytes), ModDate=String(mod_date))
 
             # ── 2. File specification dictionary ─────────────────────────────
             file_spec = pdf.make_indirect(
@@ -294,7 +306,7 @@ class PDFEmbedder:
                     except Exception:
                         existing_xmp = b""
 
-                new_xmp = _inject_xmp_description(existing_xmp, filename, xmp_profile)
+                new_xmp = _inject_xmp_description(existing_xmp, filename, xmp_profile, xmp_version)
                 xmp_stream = pdf.make_stream(new_xmp)
                 xmp_stream["/Type"] = Name("/Metadata")
                 xmp_stream["/Subtype"] = Name("/XML")

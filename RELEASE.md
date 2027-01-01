@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.45.0] - 2027-01-01
+
+Factur-X 1.10 / ZUGFeRD 2.6 support: the CII parser reads the applicable net price when a line carries several, `PDFEmbedder.embed` writes a correct `text/xml` MIME type and a `ModDate`, and takes an `xmp_version` for XRechnung hybrids.
+
 ### [1.44.3] - 2027-01-01
 
 The public-hygiene check flags more citations of files that are not part of the public repositories. No API change.

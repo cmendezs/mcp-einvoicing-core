@@ -1071,8 +1071,8 @@ class EN16931UBLParser:
 class EN16931CIISerializer:
     """Serialise an :class:`EN16931Invoice` to CII UN/CEFACT XML bytes.
 
-    Produces a ``<rsm:CrossIndustryInvoice>`` document conforming to the
-    CII D16B schema, compatible with ZUGFeRD 2.x and Factur-X profiles.
+    Produces a ``<rsm:CrossIndustryInvoice>`` document (CII namespace version
+    100), as used by ZUGFeRD 2.x and Factur-X 1.x profiles.
 
     Every amount is in the invoice currency (BT-5). Only ``TaxTotalAmount``
     carries ``currencyID``: rule CII-DT-031 forbids it on any other amount.
@@ -1748,16 +1748,15 @@ class EN16931CIIParser:
             quantity = Decimal(qty_els[0].text or "1")
             unit_code = qty_els[0].get("unitCode", "C62")
 
-        price_els = el.xpath(
-            "ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:ChargeAmount",
-            namespaces=ns,
-        )
+        # Factur-X EXTENDED allows up to three net prices: old (TypeCode AAL), new
+        # (AAK) and the applicable one without TypeCode, which is BT-146.
+        net_price = "ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice"
+        if el.xpath(f"{net_price}[not(ram:TypeCode)]", namespaces=ns):
+            net_price += "[not(ram:TypeCode)]"
+        price_els = el.xpath(f"{net_price}/ram:ChargeAmount", namespaces=ns)
         unit_price = Decimal(price_els[0].text or "0") if price_els else Decimal("0")
 
-        bq_els = el.xpath(
-            "ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:BasisQuantity",
-            namespaces=ns,
-        )
+        bq_els = el.xpath(f"{net_price}/ram:BasisQuantity", namespaces=ns)
         unit_price_base = Decimal(bq_els[0].text or "1") if bq_els else Decimal("1")
 
         total_els = el.xpath(

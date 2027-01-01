@@ -346,7 +346,7 @@ class EN16931Invoice(BaseModel):
       - Add national fields (leitweg_id for DE, codice_destinatario for IT…)
 
     BT-24 is the GuidelineID / profile URN.  Its value is format-specific:
-      ZUGFeRD:    urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:en16931
+      ZUGFeRD:    urn:cen.eu:en16931:2017
       XRechnung:  urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_2.3
       Peppol BIS: urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0
     """
