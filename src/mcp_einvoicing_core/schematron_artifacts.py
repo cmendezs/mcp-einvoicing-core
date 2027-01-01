@@ -35,6 +35,10 @@ from mcp_einvoicing_core.schematron import BaseStructuredValidator, load_schemat
 
 _RESOURCES_DIR = Path(__file__).parent / "resources" / "schematron"
 _EN16931_BASE_XSLT = _RESOURCES_DIR / "en16931_base" / "CEN-EN16931-UBL.xslt"
+_UBL_INVOICE_ROOTS = (
+    "{urn:oasis:names:specification:ubl:schema:xsd:Invoice-2}Invoice",
+    "{urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2}CreditNote",
+)
 
 
 def en16931_base_schematron_validator() -> BaseStructuredValidator:
@@ -53,4 +57,4 @@ def en16931_base_schematron_validator() -> BaseStructuredValidator:
             happen in an installed wheel; indicates a packaging regression.
         ImportError: If the optional ``saxonche`` extra is not installed.
     """
-    return load_schematron_validator(_EN16931_BASE_XSLT)
+    return load_schematron_validator(_EN16931_BASE_XSLT, expected_roots=_UBL_INVOICE_ROOTS)

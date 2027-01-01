@@ -60,16 +60,60 @@ def safe_parser(*, load_dtd: bool = False) -> etree.XMLParser:
     )
 
 
+class _DoctypeError(Exception):
+    pass
+
+
+class _DoctypeProbe:
+    """Parser target that stops at a document type declaration."""
+
+    def doctype(self, *_: object) -> None:
+        raise _DoctypeError
+
+    def close(self) -> None:
+        return None
+
+
+def _parse_untrusted(data: bytes, *, huge_tree: bool) -> etree._Element:
+    """The one parse step for XML received from outside.
+
+    A document type declaration is refused before anything it declares is read.
+    With ``huge_tree``, a text node may exceed 10 MB (an embedded attachment);
+    the size and depth limits still apply.
+    """
+    if len(data) > MAX_XML_BYTES:
+        raise ValueError(f"XML input exceeds the {MAX_XML_BYTES // 1024 // 1024} MB safety limit")
+    probe = etree.XMLParser(
+        target=_DoctypeProbe(),  # type: ignore[arg-type]
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=huge_tree,
+    )
+    try:
+        etree.fromstring(data, probe)
+    except _DoctypeError:
+        raise etree.XMLSyntaxError(  # type: ignore[call-arg]
+            "A document type declaration (DOCTYPE) is not accepted",
+            0,  # type: ignore[arg-type]
+            1,
+            1,
+        ) from None
+    parser = etree.XMLParser(
+        resolve_entities=False, no_network=True, load_dtd=False, huge_tree=huge_tree
+    )
+    return etree.fromstring(data, parser)
+
+
 def safe_fromstring(data: bytes) -> etree._Element:
     """Parse *data* into an lxml element with XXE and DoS protections active.
 
     Raises:
         ValueError: If *data* exceeds MAX_XML_BYTES.
-        etree.XMLSyntaxError: On malformed XML (same as the raw lxml API).
+        etree.XMLSyntaxError: On malformed XML (same as the raw lxml API), or
+            when the document has a document type declaration.
     """
-    if len(data) > MAX_XML_BYTES:
-        raise ValueError(f"XML input exceeds the {MAX_XML_BYTES // 1024 // 1024} MB safety limit")
-    return etree.fromstring(data, parser=safe_parser())
+    return _parse_untrusted(data, huge_tree=False)
 
 
 # ---------------------------------------------------------------------------

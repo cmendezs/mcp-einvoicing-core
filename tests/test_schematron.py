@@ -33,6 +33,7 @@ _XSLT1_STYLESHEET = """<?xml version="1.0" encoding="UTF-8"?>
   <xsl:output method="xml"/>
   <xsl:template match="/">
     <svrl:schematron-output>
+      <svrl:fired-rule context="/"/>
       <xsl:if test="not(/invoice/total)">
         <svrl:failed-assert id="BR-TOTAL-1" location="/invoice" flag="error">
           <svrl:text>Missing total element</svrl:text>
@@ -53,6 +54,7 @@ _XSLT2_STYLESHEET = """<?xml version="1.0" encoding="UTF-8"?>
   <xsl:output method="xml"/>
   <xsl:template match="/">
     <svrl:schematron-output>
+      <svrl:fired-rule context="/"/>
       <xsl:if test="not(/invoice/total) or not(every $t in /invoice/total satisfies string-length($t) gt 0)">
         <svrl:failed-assert id="BR-TOTAL-1" location="/invoice" flag="error">
           <svrl:text>Missing or empty total element</svrl:text>
@@ -188,6 +190,7 @@ _REPORT_STYLESHEET = """<?xml version="1.0" encoding="UTF-8"?>
   <xsl:output method="xml"/>
   <xsl:template match="/">
     <svrl:schematron-output>
+      <svrl:fired-rule context="/"/>
       <xsl:if test="/invoice/fatal">
         <svrl:successful-report id="R-FATAL" location="/invoice" flag="fatal">
           <svrl:text>fatal report</svrl:text>

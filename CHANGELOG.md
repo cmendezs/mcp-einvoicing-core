@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.46.0] - 2027-01-01
+
+Stricter input handling in the validators. No change to generated XML. Documents that were reported valid can now be refused.
+
+### Security
+- Validators and `safe_fromstring` no longer accept a document with a document type declaration (DOCTYPE). All validators read input through the same parse step. Upgrade is recommended for every installation that validates documents received from others.
+
+### Added
+- `expected_roots` on `SchematronValidator`, `SaxonSchematronValidator` and `load_schematron_validator`, to name the root elements a rule set is written for.
+
+### Changed
+- A Schematron report with no fired rule and no error is invalid (`NO-RULE-FIRED`). A hand-written stylesheet must emit `svrl:fired-rule`, as compiled Schematron does.
+- A document whose root the stylesheet never mentions (by namespace, or by name without one) is refused (`UNEXPECTED-ROOT`). This does not apply when `expected_roots` is given, or to a stylesheet that imports or includes other files or declares no document namespace.
+- `en16931_base_schematron_validator` accepts only a UBL `Invoice` or `CreditNote`.
+- The Saxon validator refuses a document above 50 MB, the limit the other validators already had.
+- `safe_fromstring` raises `etree.XMLSyntaxError` for a document with a DOCTYPE.
+
+### Fixed
+- The Saxon validator reads documents in ISO-8859-1 and UTF-16.
+- `validate()` returns a finding instead of raising on an oversized document or a failed transform.
+- The lxml and XSD validators read text nodes above 10 MB, such as embedded attachments.
+
 ## [1.45.0] - 2027-01-01
 
 Changes for Factur-X 1.10 / ZUGFeRD 2.6. No change to the XML written by the serializers, and no change to existing signatures.

@@ -63,19 +63,34 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import re
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lxml import etree
 
-from mcp_einvoicing_core.xml_utils import safe_fromstring, safe_parser
+from mcp_einvoicing_core.xml_utils import _parse_untrusted, safe_parser
 
 logger = logging.getLogger(__name__)
 
+_XSL_NS = "http://www.w3.org/1999/XSL/Transform"
 _SVRL_NS = "http://purl.oclc.org/dsdl/svrl"
 _SVRL_NSMAP = {"svrl": _SVRL_NS}
+#: Namespaces a stylesheet declares for itself rather than for the documents it checks.
+_TOOLING_NAMESPACES = frozenset(
+    {
+        _XSL_NS,
+        _SVRL_NS,
+        "http://purl.oclc.org/dsdl/schematron",
+        "http://www.w3.org/2001/XMLSchema",
+        "http://www.w3.org/2001/XMLSchema-instance",
+        "http://www.w3.org/2005/xpath-functions",
+        "http://saxon.sf.net/",
+    }
+)
 # ``role`` values read as a severity on a <report> that has no ``flag``.
 _ROLE_SEVERITIES = frozenset({"fatal", "error", "warning", "warn", "information", "info"})
 
@@ -127,6 +142,75 @@ class ValidationResult:
             "errors": [vars(e) for e in self.errors],
             "warnings": [vars(w) for w in self.warnings],
         }
+
+
+def _refused(rule_id: str, text: str, profile: str, syntax: str) -> ValidationResult:
+    """An invalid result with one finding, for a document that was not checked."""
+    return ValidationResult(
+        is_valid=False,
+        errors=[ValidationMessage(severity="error", rule_id=rule_id, location="/", text=text)],
+        profile=profile,
+        syntax=syntax,
+    )
+
+
+def _stylesheet_text(path: Path) -> bytes | None:
+    """The stylesheet as UTF-8, to tell which namespaces its rules can name.
+
+    None when that cannot be told: the file is not readable as XML, it takes
+    rules from other files, or it declares no namespace of a document.
+    """
+    try:
+        tree = etree.parse(str(path), safe_parser())
+    except (OSError, etree.XMLSyntaxError):
+        return None
+    if next(tree.getroot().iter(f"{{{_XSL_NS}}}import", f"{{{_XSL_NS}}}include"), None) is not None:
+        return None
+    declared = {uri for element in tree.getroot().iter("*") for uri in element.nsmap.values()}
+    if declared <= _TOOLING_NAMESPACES:
+        return None
+    return etree.tostring(tree, encoding="utf-8")
+
+
+def _mentions(stylesheet: bytes, root: etree._Element) -> bool:
+    """Whether the stylesheet names the namespace of *root*, or *root* itself without one."""
+    name = etree.QName(root)
+    if name.namespace:
+        return name.namespace.encode("utf-8") in stylesheet
+    unprefixed = rb"(?<![\w:.-])" + re.escape(name.localname.encode("utf-8")) + rb"(?![\w:.-])"
+    return re.search(unprefixed, stylesheet) is not None
+
+
+def _read_document(
+    document: bytes,
+    profile: str,
+    syntax: str,
+    expected_roots: frozenset[str] = frozenset(),
+    stylesheet: bytes | None = None,
+) -> etree._Element | ValidationResult:
+    """Parse *document* for a validator, or return the result that refuses it."""
+    try:
+        root = _parse_untrusted(document, huge_tree=True)
+    except (etree.XMLSyntaxError, ValueError) as exc:
+        return _refused("XML-PARSE", str(exc), profile, syntax)
+    if expected_roots and root.tag not in expected_roots:
+        expected = ", ".join(sorted(expected_roots))
+        return _refused(
+            "UNEXPECTED-ROOT",
+            f"The root element is {root.tag}; expected one of: {expected}.",
+            profile,
+            syntax,
+        )
+    # Rules cannot name a root that their stylesheet never mentions. Generic rules
+    # may still fire on such a document, so this is not left to them.
+    if not expected_roots and stylesheet is not None and not _mentions(stylesheet, root):
+        return _refused(
+            "UNEXPECTED-ROOT",
+            f"The root element is {root.tag}; the rule set is not written for it.",
+            profile,
+            syntax,
+        )
+    return root
 
 
 # ---------------------------------------------------------------------------
@@ -206,11 +290,18 @@ class SchematronValidator(BaseStructuredValidator):
         They may also override _parse_svrl() to handle non-standard SVRL extensions.
     """
 
-    def __init__(self, stylesheet_path: Path | str) -> None:
+    def __init__(
+        self, stylesheet_path: Path | str, *, expected_roots: Iterable[str] | None = None
+    ) -> None:
         """Load and compile a Schematron XSLT stylesheet.
 
         Args:
             stylesheet_path: Path to the pre-compiled XSLT stylesheet file.
+            expected_roots: Root elements the rule set is written for, as
+                ``{namespace}name`` (or ``name`` without a namespace). Any other
+                root gives an ``UNEXPECTED-ROOT`` error. Without it, only a root
+                that the stylesheet never mentions (by namespace, or by name
+                without one) is refused.
 
         Raises:
             FileNotFoundError: If the file does not exist.
@@ -227,6 +318,8 @@ class SchematronValidator(BaseStructuredValidator):
         except etree.XSLTParseError as exc:
             raise ValueError(f"Failed to parse Schematron stylesheet {path}: {exc}") from exc
         self._stylesheet_path = path
+        self._expected_roots = frozenset(expected_roots or ())
+        self._stylesheet_text = _stylesheet_text(path)
 
     def validate(
         self, xml_bytes: bytes, *, profile: str = "", syntax: str = ""
@@ -243,25 +336,16 @@ class SchematronValidator(BaseStructuredValidator):
             ValidationResult with is_valid, errors, warnings, profile, syntax.
             Never raises — XML parse errors appear as "error"-severity findings.
         """
-        try:
-            doc = safe_fromstring(xml_bytes)
-        except etree.XMLSyntaxError as exc:
-            return ValidationResult(
-                is_valid=False,
-                errors=[
-                    ValidationMessage(
-                        severity="error",
-                        rule_id="XML-PARSE",
-                        location="/",
-                        text=str(exc),
-                    )
-                ],
-                profile=profile,
-                syntax=syntax,
-            )
+        doc = _read_document(
+            xml_bytes, profile, syntax, self._expected_roots, self._stylesheet_text
+        )
+        if isinstance(doc, ValidationResult):
+            return doc
 
-        svrl_doc = self._transform(doc)
-        result = self._parse_svrl(svrl_doc)
+        try:
+            result = self._parse_svrl(self._transform(doc))
+        except Exception as exc:
+            return _refused("XSLT-RUNTIME", f"XSLT transform failed: {exc}", profile, syntax)
         result.profile = profile
         result.syntax = syntax
         return result
@@ -311,13 +395,27 @@ def _extract_svrl_findings(svrl_root: etree._Element) -> ValidationResult:
         else:
             warnings.append(msg)
 
+    # Every matched rule context is reported as a fired-rule. With none, the
+    # rule set did not look at this document, which must not read as a pass.
+    if not errors and not svrl_root.xpath("//svrl:fired-rule", namespaces=_SVRL_NSMAP):
+        errors.append(_no_rule_fired())
+
     return ValidationResult(is_valid=len(errors) == 0, errors=errors, warnings=warnings)
+
+
+def _no_rule_fired() -> ValidationMessage:
+    return ValidationMessage(
+        severity="error",
+        rule_id="NO-RULE-FIRED",
+        location="/",
+        text="No rule applies to this document: it is not the kind the rule set checks.",
+    )
 
 
 def _parse_svrl_text(svrl_text: str) -> ValidationResult:
     """Parse SVRL XML text (as returned by a string-based XSLT engine) into a ValidationResult."""
     if not svrl_text.strip():
-        return ValidationResult(is_valid=True)
+        return ValidationResult(is_valid=False, errors=[_no_rule_fired()])
 
     try:
         svrl_root = etree.fromstring(svrl_text.encode("utf-8"), safe_parser())
@@ -390,11 +488,15 @@ class SaxonSchematronValidator(BaseStructuredValidator):
     XSLT 2.0 validation do not need ``saxonche`` installed.
     """
 
-    def __init__(self, stylesheet_path: Path | str) -> None:
+    def __init__(
+        self, stylesheet_path: Path | str, *, expected_roots: Iterable[str] | None = None
+    ) -> None:
         """Load and compile an XSLT 2.0/3.0 Schematron stylesheet.
 
         Args:
             stylesheet_path: Path to the pre-compiled XSLT stylesheet file.
+            expected_roots: Root elements the rule set is written for, as in
+                ``SchematronValidator``.
 
         Raises:
             FileNotFoundError: If the file does not exist.
@@ -425,6 +527,8 @@ class SaxonSchematronValidator(BaseStructuredValidator):
         if self._executable is None:
             raise ValueError(f"Saxon returned no compiled executable for stylesheet {path}.")
         self._stylesheet_path = path
+        self._expected_roots = frozenset(expected_roots or ())
+        self._stylesheet_text = _stylesheet_text(path)
 
     def validate(self, document: bytes, *, profile: str = "", syntax: str = "") -> ValidationResult:
         """Validate document bytes against the compiled XSLT 2.0/3.0 stylesheet.
@@ -432,23 +536,20 @@ class SaxonSchematronValidator(BaseStructuredValidator):
         Never raises — XML parse errors and Saxon transform errors are
         captured as error-severity ValidationMessages.
         """
+        root = _read_document(
+            document, profile, syntax, self._expected_roots, self._stylesheet_text
+        )
+        if isinstance(root, ValidationResult):
+            return root
+
+        # Saxon gets the parsed tree written out again, never the received bytes,
+        # so that it reads no declaration and no encoding of the sender's choice.
         try:
-            # utf-8-sig strips a leading UTF-8 BOM if present (several real-world
-            # Factur-X/ZUGFeRD samples carry one); it is a no-op otherwise. A raw
-            # "utf-8" decode leaves the BOM character in the string, which Saxon's
-            # parse_xml(xml_text=...) rejects as "content not allowed in prolog".
-            xdm_input = self._proc.parse_xml(xml_text=document.decode("utf-8-sig"))
-        except Exception as exc:
-            return ValidationResult(
-                is_valid=False,
-                errors=[
-                    ValidationMessage(
-                        severity="error", rule_id="XML-PARSE", location="/", text=str(exc)
-                    )
-                ],
-                profile=profile,
-                syntax=syntax,
+            xdm_input = self._proc.parse_xml(
+                xml_text=etree.tostring(root, encoding="unicode", with_tail=False)
             )
+        except Exception as exc:
+            return _refused("XML-PARSE", str(exc), profile, syntax)
 
         try:
             svrl_text = self._executable.transform_to_string(xdm_node=xdm_input)
@@ -473,7 +574,9 @@ class SaxonSchematronValidator(BaseStructuredValidator):
         return result
 
 
-def load_schematron_validator(stylesheet_path: Path | str) -> BaseStructuredValidator:
+def load_schematron_validator(
+    stylesheet_path: Path | str, *, expected_roots: Iterable[str] | None = None
+) -> BaseStructuredValidator:
     """Return the right Schematron backend for *stylesheet_path*, auto-detected.
 
     Reads the ``version`` attribute on the XSLT root and dispatches to
@@ -481,7 +584,7 @@ def load_schematron_validator(stylesheet_path: Path | str) -> BaseStructuredVali
     or ``SaxonSchematronValidator`` (XSLT 2.0+, via Saxon-HE) otherwise.
 
     Country packages keep their own stylesheet-key → path map; this factory
-    only needs the resolved path.
+    only needs the resolved path. ``expected_roots`` is passed to the backend.
 
     Raises:
         FileNotFoundError: If the stylesheet file does not exist.
@@ -491,8 +594,8 @@ def load_schematron_validator(stylesheet_path: Path | str) -> BaseStructuredVali
     """
     version = get_xslt_version(stylesheet_path)
     if version.startswith("1."):
-        return SchematronValidator(stylesheet_path)
-    return SaxonSchematronValidator(stylesheet_path)
+        return SchematronValidator(stylesheet_path, expected_roots=expected_roots)
+    return SaxonSchematronValidator(stylesheet_path, expected_roots=expected_roots)
 
 
 # ---------------------------------------------------------------------------
@@ -602,19 +705,9 @@ class XSDValidator(BaseXSDValidator):
         Never raises — XML parse errors and schema violations both appear
         as error-severity `ValidationMessage`s.
         """
-        try:
-            doc = safe_fromstring(document)
-        except etree.XMLSyntaxError as exc:
-            return ValidationResult(
-                is_valid=False,
-                errors=[
-                    ValidationMessage(
-                        severity="error", rule_id="XML-PARSE", location="/", text=str(exc)
-                    )
-                ],
-                profile=profile,
-                syntax=syntax,
-            )
+        doc = _read_document(document, profile, syntax)
+        if isinstance(doc, ValidationResult):
+            return doc
 
         if self._schema.validate(doc):
             return ValidationResult(is_valid=True, profile=profile, syntax=syntax)
