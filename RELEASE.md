@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.44.3] - 2027-01-01
+
+The public-hygiene check flags more citations of files that are not part of the public repositories. No API change.
+
 ### [1.44.2] - 2026-12-31
 
 - Adds delivery, line period, origin country, preceding invoice UUID and status, attachment UUID and allowance exemption reason fields to `EN16931PintInvoice` in UBL. The same invoice gives the same XML.
