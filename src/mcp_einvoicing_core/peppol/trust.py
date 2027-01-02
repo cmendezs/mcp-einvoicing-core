@@ -50,7 +50,7 @@ from lxml import etree
 
 from mcp_einvoicing_core.digital_signature import _c14n
 from mcp_einvoicing_core.peppol import PeppolEnvironment
-from mcp_einvoicing_core.xml_utils import safe_fromstring
+from mcp_einvoicing_core.xml_utils import _parse_untrusted
 
 logger = logging.getLogger(__name__)
 
@@ -400,7 +400,7 @@ def verify_smp_signature(
         result dict).
     """
     try:
-        root = safe_fromstring(signed_xml)
+        root = _parse_untrusted(signed_xml, huge_tree=False, keep_markup=True)
     except etree.XMLSyntaxError as exc:
         return {"signature_valid": False, "error": f"XML parse error: {exc}"}
 

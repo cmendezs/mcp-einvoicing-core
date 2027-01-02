@@ -75,7 +75,10 @@ def _generate_test_key_and_cert() -> tuple[rsa.RSAPrivateKey, bytes]:
 
 
 def _build_signed_multipart(
-    *, message_id: str = "test-msg-001", tamper_attachment: bool = False
+    *,
+    message_id: str = "test-msg-001",
+    tamper_attachment: bool = False,
+    payload: bytes = _SBDH_PAYLOAD,
 ) -> tuple[str, bytes]:
     key, cert_der = _generate_test_key_and_cert()
     envelope = AS4MessageEnvelope(
@@ -83,11 +86,11 @@ def _build_signed_multipart(
         receiver_id="POP000002",
         document_type_id="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice",
         process_id="urn:fdc:peppol.eu:2017:poacc:billing:01:1.0",
-        payload_xml=_SBDH_PAYLOAD,
+        payload_xml=payload,
         message_id=message_id,
     )
     soap_bytes = envelope.build()
-    compressed_payload = gzip.compress(_SBDH_PAYLOAD)
+    compressed_payload = gzip.compress(payload)
 
     signed_soap = sign_as4_message(
         soap_bytes,
@@ -224,3 +227,18 @@ class TestBuildReceiptAndErrorEnvelopes:
             ".//{http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd}Security"
         )
         assert security is not None
+
+
+def test_received_business_document_is_not_rewritten() -> None:
+    payload = _SBDH_PAYLOAD.replace(b">INV-001<", b">INV-<!-- c -->001<").replace(
+        b">9998:sender<", b">9998:<!-- c -->sender<"
+    )
+    content_type, body = _build_signed_multipart(payload=payload)
+
+    result = AS4InboundHandler().receive(content_type, body, verify_signature=False)
+
+    assert result.sbdh is not None
+    assert result.sbdh.sender is not None
+    assert result.sbdh.sender.value == "9998:sender"
+    assert result.business_document_xml is not None
+    assert b"INV-<!-- c -->001" in result.business_document_xml

@@ -74,12 +74,29 @@ class _DoctypeProbe:
         return None
 
 
-def _parse_untrusted(data: bytes, *, huge_tree: bool) -> etree._Element:
+def _drop_value_instructions(root: etree._Element) -> None:
+    """Remove the processing instructions that sit inside a value.
+
+    ``element.text`` stops at a processing instruction. One in an element that
+    has no child element is removed, so the text around it is joined. Elsewhere
+    they are kept: they are part of the canonical form of a document.
+    """
+    for parent in {instruction.getparent() for instruction in root.iter(etree.PI)}:
+        if parent is not None and not any(isinstance(child.tag, str) for child in parent):
+            etree.strip_tags(parent, etree.PI)
+
+
+def _parse_untrusted(data: bytes, *, huge_tree: bool, keep_markup: bool = False) -> etree._Element:
     """The one parse step for XML received from outside.
 
     A document type declaration is refused before anything it declares is read.
     With ``huge_tree``, a text node may exceed 10 MB (an embedded attachment);
     the size and depth limits still apply.
+
+    Comments, and processing instructions inside a value, are dropped, so that
+    ``element.text`` is the whole value that the schema and the rules see.
+    ``keep_markup`` leaves the document as received, for signature work and for
+    passing a document on.
     """
     if len(data) > MAX_XML_BYTES:
         raise ValueError(f"XML input exceeds the {MAX_XML_BYTES // 1024 // 1024} MB safety limit")
@@ -100,13 +117,24 @@ def _parse_untrusted(data: bytes, *, huge_tree: bool) -> etree._Element:
             1,
         ) from None
     parser = etree.XMLParser(
-        resolve_entities=False, no_network=True, load_dtd=False, huge_tree=huge_tree
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=huge_tree,
+        remove_comments=not keep_markup,
     )
-    return etree.fromstring(data, parser)
+    root = etree.fromstring(data, parser)
+    if not keep_markup:
+        _drop_value_instructions(root)
+    return root
 
 
 def safe_fromstring(data: bytes) -> etree._Element:
     """Parse *data* into an lxml element with XXE and DoS protections active.
+
+    Comments are dropped, and so are processing instructions inside a value (an
+    element without child elements): ``element.text`` returns the whole value.
+    Do not use the result to rewrite a document that must keep them.
 
     Raises:
         ValueError: If *data* exceeds MAX_XML_BYTES.

@@ -865,9 +865,11 @@ class BaseEInvoicingClient:
         return compute_retry_delay(response, attempt)
 
     def invalidate_token(self) -> None:
-        """Invalidate the cached token. Call after receiving a 401."""
+        """Invalidate the cached token. Call after receiving a 401.
+
+        A static bearer token is configuration, not a cached value: it is kept.
+        """
         self._token_cache.invalidate()
-        self._static_token = None
 
     async def request(
         self,
@@ -918,7 +920,8 @@ class BaseEInvoicingClient:
     ) -> httpx.Response:
         """Execute an HTTP request with automatic 401 retry and backoff for 429/503.
 
-        - 401: invalidates the token cache and retries exactly once.
+        - 401: invalidates the token cache and retries exactly once. With a static
+          bearer token there is no retry: the 401 is raised with its body.
         - 429 / 503: retries up to self._max_retries times, sleeping according
           to _retry_delay() (Retry-After header or exponential backoff).
         - Error body parsing is delegated to _parse_error_body(), which
@@ -954,7 +957,12 @@ class BaseEInvoicingClient:
                 content=content,
             )
 
-            if response.status_code == 401 and retry_on_401:
+            # A static token cannot be renewed: report the server's answer.
+            if (
+                response.status_code == 401
+                and retry_on_401
+                and self._auth_mode != AuthMode.BEARER_TOKEN
+            ):
                 logger.info("Token rejected (401), invalidating and retrying once")
                 self.invalidate_token()
                 return await self._request(

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.46.2] - 2027-01-02
+
+Upgrade is recommended for every installation that reads XML received from others.
+
+### Security
+- A comment or processing instruction inside a value no longer shortens it. `182<!-- c -->.50` was read as `182`, and an IBAN as its first characters, while validation saw the full value. `safe_fromstring`, and with it the UBL and CII parsers, now returns the whole value.
+
+### Changed
+- `safe_fromstring` drops comments, and processing instructions in an element without child elements. Code that used its result to rewrite a document no longer keeps them. Signing, signature verification and `AS4InboundMessage.business_document_xml` still work on the document as received.
+
+### Fixed
+- `BaseEInvoicingClient`: a 401 on a static bearer token is raised with the server's status and body, with no second attempt. It was reported as `static_bearer_token is not set`.
+- `invalidate_token()` no longer deletes the static bearer token.
+
 ## [1.46.1] - 2027-01-02
 
 Signature fixes. **Signatures made by `XAdESEPESSigner` and `XMLDSigSigner` up to 1.46.0 do not verify.** Sign those documents again. Upgrade is recommended for every installation that signs.

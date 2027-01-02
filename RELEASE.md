@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.46.2] - 2027-01-02
+
+A comment or processing instruction inside an XML value no longer shortens it when read, and a 401 on a static bearer token reports the server's error. Upgrade is recommended for every installation that reads XML received from others.
+
 ### [1.46.1] - 2027-01-02
 
 Signature fixes: XAdES and XML-DSig signatures now verify (those made up to 1.46.0 do not), `verify()` added, CAdES carries `signing-certificate-v2`, the signer service handles documents above 64 KiB. XML-DSig output no longer uses the `ds:` prefix.

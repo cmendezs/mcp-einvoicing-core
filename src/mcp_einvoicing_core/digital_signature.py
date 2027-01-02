@@ -48,7 +48,7 @@ from typing import Any
 
 from lxml import etree
 
-from mcp_einvoicing_core.xml_utils import safe_fromstring
+from mcp_einvoicing_core.xml_utils import _parse_untrusted
 
 # ---------------------------------------------------------------------------
 # Abstract base
@@ -300,6 +300,15 @@ def _make_element(
 
 
 _XML_ATTRIBUTE_PREFIX = "{http://www.w3.org/XML/1998/namespace}"
+
+
+def _parse_as_received(data: bytes) -> etree._Element:
+    """Parse untrusted XML and keep comments and processing instructions.
+
+    Signing returns the document as given, and canonicalisation includes
+    processing instructions.
+    """
+    return _parse_untrusted(data, huge_tree=False, keep_markup=True)
 
 
 def _c14n(element: etree._Element) -> bytes:
@@ -591,7 +600,7 @@ def canonicalize_c14n11(element: etree._Element) -> bytes:
 
 def _without_signature(signed_document: bytes) -> etree._ElementTree:
     """Apply the enveloped-signature transform to a document with one signature."""
-    root = safe_fromstring(signed_document)
+    root = _parse_as_received(signed_document)
     signature = next(root.iter(_qn(_DS, "Signature")))
     parent = signature.getparent()
     if parent is None:
@@ -649,7 +658,7 @@ def _verify_enveloped(signed_document: bytes, id_attribute: str) -> _VerifiedSig
     from cryptography.hazmat.primitives import hashes  # noqa: PLC0415
     from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: PLC0415
 
-    root = safe_fromstring(signed_document)
+    root = _parse_as_received(signed_document)
     signatures = list(root.iter(_qn(_DS, "Signature")))
     if len(signatures) != 1:
         raise ValueError(f"Expected one ds:Signature element, found {len(signatures)}.")
@@ -834,7 +843,7 @@ class XAdESEPESSigner(BaseDocumentSigner):
 
         # Step 1: digest the document before the signature exists, which is
         # what the enveloped-signature transform reproduces on the result.
-        root = safe_fromstring(xml_bytes)
+        root = _parse_as_received(xml_bytes)
         doc_digest = _sha256_b64(_c14n(root))
 
         # Step 2: assemble the ds:Signature and attach it to the document.
@@ -1031,7 +1040,7 @@ class XMLDSigSigner(BaseDocumentSigner):
         """
         cert_info = self._get_cert_info()
 
-        root = safe_fromstring(xml_bytes)
+        root = _parse_as_received(xml_bytes)
 
         target = root.find(f".//{{*}}{self._config.signed_element_local_name}")
         if target is None:
@@ -1520,7 +1529,7 @@ class SelloDigitalSigner(BaseDocumentSigner):
         """
         csd_info = self._get_csd_info()
 
-        root = safe_fromstring(document)
+        root = _parse_as_received(document)
         target = root if etree.QName(root).localname == self._config.root_local_name else None
         if target is None:
             target = root.find(f".//{{*}}{self._config.root_local_name}")
@@ -1568,7 +1577,7 @@ class SelloDigitalSigner(BaseDocumentSigner):
                 "Install: pip install 'mcp-einvoicing-core[xml-sign]'"
             ) from exc
 
-        root = safe_fromstring(signed_document)
+        root = _parse_as_received(signed_document)
         target = root if etree.QName(root).localname == self._config.root_local_name else None
         if target is None:
             target = root.find(f".//{{*}}{self._config.root_local_name}")

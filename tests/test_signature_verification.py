@@ -347,3 +347,23 @@ class TestCAdESSigningCertificate:
         done = subprocess.run(command, capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
         assert (tmp_path / "content").read_bytes() == _CONTENT
+
+
+_NFE_WITH_MARKUP = _NFE.replace("<cUF>35</cUF>", "<cUF>3<!-- c -->5<?x y?></cUF>")
+
+
+class TestSignaturesKeepCommentsAndInstructions:
+    """Readers drop this markup; signing and verification work on the full tree."""
+
+    def test_signed_output_keeps_the_markup(self, p12_path: Path) -> None:
+        assert _NFE_WITH_MARKUP != _NFE
+        signer, signed = _sign_enveloped(_NFE_WITH_MARKUP, "infNFe", p12_path)
+
+        assert b"3<!-- c -->5<?x y?>" in signed
+        assert signer.verify(signed) is True
+
+    def test_an_instruction_added_after_signing_is_detected(self, p12_path: Path) -> None:
+        signer, signed = _sign_enveloped(_NFE, "infNFe", p12_path)
+        tampered = signed.replace(b"<cUF>35</cUF>", b"<cUF>3<?x y?>5</cUF>")
+
+        assert signer.verify(tampered) is False

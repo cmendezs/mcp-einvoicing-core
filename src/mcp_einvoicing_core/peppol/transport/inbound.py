@@ -35,7 +35,7 @@ from mcp_einvoicing_core.peppol.transport.models import (
     StandardBusinessDocumentHeader,
 )
 from mcp_einvoicing_core.peppol.transport.wssecurity import SignedAttachment, verify_as4_signature
-from mcp_einvoicing_core.xml_utils import safe_fromstring
+from mcp_einvoicing_core.xml_utils import _parse_untrusted, safe_fromstring
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +282,10 @@ class AS4InboundHandler:
             try:
                 payload_root = safe_fromstring(decompressed)
                 sbdh = _parse_sbdh(payload_root)
-                business_document_xml = _extract_business_document(payload_root)
+                # Passed on as received: comments and instructions stay in it.
+                business_document_xml = _extract_business_document(
+                    _parse_untrusted(decompressed, huge_tree=False, keep_markup=True)
+                )
             except etree.XMLSyntaxError as exc:
                 logger.warning("Could not parse SBDH/business document payload: %s", exc)
 
