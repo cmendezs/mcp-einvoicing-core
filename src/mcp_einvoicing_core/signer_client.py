@@ -26,6 +26,9 @@ import json
 import os
 from typing import Any
 
+# A signed document or a gateway response, base64-encoded, on one line.
+_MAX_RESPONSE_BYTES = 128 * 1024 * 1024
+
 
 class SignerError(Exception):
     """Raised when the signer service returns an error or is unreachable."""
@@ -68,7 +71,10 @@ class SignerClient:
         )
 
         try:
-            reader, writer = await asyncio.open_unix_connection(self._socket_path)
+            # Without ``limit``, asyncio refuses a line above 64 KiB.
+            reader, writer = await asyncio.open_unix_connection(
+                self._socket_path, limit=_MAX_RESPONSE_BYTES
+            )
         except (FileNotFoundError, ConnectionRefusedError) as exc:
             raise SignerError(
                 f"Cannot connect to signer service at {self._socket_path!r}: {exc}. "
@@ -79,6 +85,10 @@ class SignerClient:
             writer.write(request)
             await writer.drain()
             raw = await reader.readline()
+        except ValueError as exc:
+            raise SignerError(f"Signer response exceeds the size limit: {exc}") from exc
+        except OSError as exc:
+            raise SignerError(f"Connection to the signer service failed: {exc}") from exc
         finally:
             writer.close()
             try:

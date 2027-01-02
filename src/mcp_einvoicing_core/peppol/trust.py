@@ -48,6 +48,7 @@ from cryptography.x509 import ocsp
 from cryptography.x509.verification import ExtensionPolicy, PolicyBuilder, Store, VerificationError
 from lxml import etree
 
+from mcp_einvoicing_core.digital_signature import _c14n
 from mcp_einvoicing_core.peppol import PeppolEnvironment
 from mcp_einvoicing_core.xml_utils import safe_fromstring
 
@@ -370,7 +371,7 @@ def _local(tag: str) -> str:
 def _c14n_for_algorithm(element: etree._Element, algorithm: str) -> bytes:
     if algorithm == _EXC_C14N_ALG:
         return etree.tostring(element, method="c14n", exclusive=True, with_comments=False)
-    return etree.tostring(element, method="c14n", exclusive=False, with_comments=False)
+    return _c14n(element)
 
 
 def verify_smp_signature(

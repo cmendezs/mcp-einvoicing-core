@@ -353,12 +353,6 @@ class TestXMLDSigSigner:
         with pytest.raises(ValueError, match="Id"):
             XMLDSigSigner(config).sign(xml_without_id)
 
-    def test_verify_not_implemented(self, p12_path: Path) -> None:
-        config = XMLDSigSignerConfig(cert_path=str(p12_path), cert_password="test")
-        signer = XMLDSigSigner(config)
-        with pytest.raises(NotImplementedError):
-            signer.verify(NFE_XML)
-
 
 FATTURA_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <p:FatturaElettronica xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2"

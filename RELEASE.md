@@ -35,6 +35,10 @@ git push origin vX.X.X
 
 ## Changelog
 
+### [1.46.1] - 2027-01-02
+
+Signature fixes: XAdES and XML-DSig signatures now verify (those made up to 1.46.0 do not), `verify()` added, CAdES carries `signing-certificate-v2`, the signer service handles documents above 64 KiB. XML-DSig output no longer uses the `ds:` prefix.
+
 ### [1.46.0] - 2027-01-01
 
 Stricter input handling in the validators: documents with a DOCTYPE are refused, and a document the rules are not written for is no longer reported valid. Upgrade is recommended. Some documents that were reported valid are now refused. The Saxon validator reads ISO-8859-1 and UTF-16 and has a 50 MB limit. No change to generated XML.

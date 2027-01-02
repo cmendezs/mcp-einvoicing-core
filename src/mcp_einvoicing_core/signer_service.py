@@ -100,7 +100,10 @@ class _SignerService:
         sock_path = Path(self._socket_path)
         sock_path.unlink(missing_ok=True)
 
-        server = await asyncio.start_unix_server(self._handle, path=str(sock_path))
+        # Without ``limit``, asyncio refuses a line above 64 KiB.
+        server = await asyncio.start_unix_server(
+            self._handle, path=str(sock_path), limit=_MAX_REQUEST_BYTES
+        )
         os.chmod(str(sock_path), 0o600)
         logger.info("Signer service listening on %s", sock_path)
 
@@ -109,9 +112,13 @@ class _SignerService:
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            raw = await reader.readuntil(b"\n")
-            if len(raw) > _MAX_REQUEST_BYTES:
+            try:
+                raw = await reader.readuntil(b"\n")
+            except asyncio.LimitOverrunError:
                 self._send(writer, {"error": "request too large"})
+                # Read the rest, so the client can finish writing and see the answer.
+                while (chunk := await reader.read(65536)) and b"\n" not in chunk:
+                    pass
                 return
 
             try:

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.46.1] - 2027-01-02
+
+Signature fixes. **Signatures made by `XAdESEPESSigner` and `XMLDSigSigner` up to 1.46.0 do not verify.** Sign those documents again. Upgrade is recommended for every installation that signs.
+
+### Fixed
+- `XAdESEPESSigner` and `XMLDSigSigner` canonicalise each signed part in its place in the document, so digests and `SignatureValue` now verify. Two faults: `ds:SignedInfo` and `xades:SignedProperties` were canonicalised before they had the namespaces of the document, and a canonicalised sub-element gained `xmlns=""` on deeper elements.
+- `canonicalize_c14n11` and the SMP signature check no longer add `xmlns=""` to deeper elements.
+- The signer service and `SignerClient` handle documents above 64 KiB. A request above the 64 MB limit is answered with `request too large`, and `SignerClient` raises `SignerError` on a broken connection or an oversized response.
+
+### Added
+- `verify()` on `XAdESEPESSigner` and `XMLDSigSigner` checks digests, signature value and what the signature covers. It does not check trust in the certificate. It replaces the `NotImplementedError`.
+
+### Changed
+- `XMLDSigSigner` writes `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">` without the `ds:` prefix, as the NF-e and CT-e manuals require. Code that searches the text for `ds:Signature` must search by namespace.
+- `CAdESSigner` adds the `signing-certificate-v2` signed attribute (ESS certificate identifier, SHA-256).
+
 ## [1.46.0] - 2027-01-01
 
 Stricter input handling in the validators. No change to generated XML. Documents that were reported valid can now be refused.

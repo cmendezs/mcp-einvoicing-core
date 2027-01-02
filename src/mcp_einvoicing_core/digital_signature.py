@@ -299,9 +299,29 @@ def _make_element(
     return elem
 
 
+_XML_ATTRIBUTE_PREFIX = "{http://www.w3.org/XML/1998/namespace}"
+
+
 def _c14n(element: etree._Element) -> bytes:
-    """Return the canonical XML 1.0 serialisation of *element*."""
-    return etree.tostring(element, method="c14n")
+    """Return *element* as Canonical XML 1.0 without comments, in its context.
+
+    The result depends on where the element sits: namespaces and ``xml:*``
+    attributes of its ancestors are part of it. Attach an element to its
+    document before canonicalising it for a signature.
+
+    ``etree.tostring(method="c14n")`` adds ``xmlns=""`` to deeper descendants of a
+    sub-element, and of a root element that has a processing instruction or a
+    comment beside it. The element is therefore always copied out as a document
+    of its own first. Nodes outside the element are not part of the result.
+    """
+    # The plain serialisation declares every namespace in scope.
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+    copy = etree.fromstring(etree.tostring(element, with_tail=False), parser)
+    for ancestor in element.iterancestors():  # nearest first
+        for name, value in ancestor.attrib.items():
+            if str(name).startswith(_XML_ATTRIBUTE_PREFIX) and name not in copy.attrib:
+                copy.set(name, value)
+    return bytes(etree.tostring(copy, method="c14n", with_comments=False))
 
 
 def _sha256_b64(data: bytes) -> str:
@@ -413,13 +433,10 @@ def _build_signed_info(
     return si
 
 
-def _build_key_info(cert_info: _CertInfo) -> etree._Element:
+def _build_key_info(cert_info: _CertInfo, prefix: str | None = _DS_PREFIX) -> etree._Element:
     """Build the ds:KeyInfo element with the signer certificate."""
-    nsmap = {_DS_PREFIX: _DS}
-    ki = etree.Element(_qn(_DS, "KeyInfo"), nsmap=nsmap)
+    ki = etree.Element(_qn(_DS, "KeyInfo"), nsmap={prefix: _DS})  # type: ignore[dict-item]
     x509_data = etree.SubElement(ki, _qn(_DS, "X509Data"))
-    etree.SubElement(ki, _qn(_DS, "X509Data"))  # placeholder cleared below
-    ki.remove(ki[-1])  # remove duplicate
     etree.SubElement(x509_data, _qn(_DS, "X509Certificate")).text = base64.b64encode(
         cert_info.cert_der
     ).decode()
@@ -566,11 +583,140 @@ def canonicalize_c14n11(element: etree._Element) -> bytes:
     Raises:
         ValueError: If an ancestor of *element* has an ``xml:*`` attribute.
     """
-    xml_ns = "{http://www.w3.org/XML/1998/namespace}"
     for ancestor in element.iterancestors():
-        if any(str(name).startswith(xml_ns) for name in ancestor.attrib):
+        if any(str(name).startswith(_XML_ATTRIBUTE_PREFIX) for name in ancestor.attrib):
             raise ValueError("C14N 1.1 with inherited xml:* attributes is not supported.")
-    return bytes(etree.tostring(element, method="c14n", with_comments=False))
+    return _c14n(element)
+
+
+def _without_signature(signed_document: bytes) -> etree._ElementTree:
+    """Apply the enveloped-signature transform to a document with one signature."""
+    root = safe_fromstring(signed_document)
+    signature = next(root.iter(_qn(_DS, "Signature")))
+    parent = signature.getparent()
+    if parent is None:
+        raise ValueError("The document root is a ds:Signature: nothing is enveloped.")
+    # lxml removes the following text with the element; the transform keeps it.
+    if signature.tail:
+        previous = signature.getprevious()
+        if previous is None:
+            parent.text = (parent.text or "") + signature.tail
+        else:
+            previous.tail = (previous.tail or "") + signature.tail
+    parent.remove(signature)
+    return root.getroottree()
+
+
+def _required(parent: etree._Element, local: str) -> etree._Element:
+    child = parent.find(_qn(_DS, local))
+    if child is None:
+        raise ValueError(f"ds:{local} is missing from the signature.")
+    return child
+
+
+def _decode_base64(element: etree._Element) -> bytes:
+    try:
+        return base64.b64decode("".join((element.text or "").split()), validate=True)
+    except ValueError as exc:
+        raise ValueError(f"{etree.QName(element).localname} is not valid base64.") from exc
+
+
+@dataclass
+class _VerifiedSignature:
+    """What a cryptographically valid enveloped signature covers."""
+
+    signature: etree._Element
+    certificate_der: bytes
+    covers_document: bool
+    elements: list[etree._Element]  # targets of the "#id" references
+
+
+def _verify_enveloped(signed_document: bytes, id_attribute: str) -> _VerifiedSignature | None:
+    """Check the Reference digests and the SignatureValue of a signed document.
+
+    Supports Canonical XML 1.0, the enveloped-signature transform, SHA-1 and
+    SHA-256, RSA PKCS#1 v1.5, and the references ``""`` and ``"#id"``.
+
+    Returns:
+        The covered parts, or ``None`` if a digest or the signature is wrong.
+
+    Raises:
+        ValueError: If the document does not hold exactly one signature, or the
+            signature is incomplete or uses something not listed above.
+    """
+    from cryptography import x509  # noqa: PLC0415
+    from cryptography.exceptions import InvalidSignature  # noqa: PLC0415
+    from cryptography.hazmat.primitives import hashes  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: PLC0415
+
+    root = safe_fromstring(signed_document)
+    signatures = list(root.iter(_qn(_DS, "Signature")))
+    if len(signatures) != 1:
+        raise ValueError(f"Expected one ds:Signature element, found {len(signatures)}.")
+    signature = signatures[0]
+    signed_info = _required(signature, "SignedInfo")
+    if _required(signed_info, "CanonicalizationMethod").get("Algorithm") != _C14N_ALG:
+        raise ValueError("Unsupported CanonicalizationMethod.")
+
+    covers_document = False
+    elements: list[etree._Element] = []
+    references = signed_info.findall(_qn(_DS, "Reference"))
+    if not references:
+        raise ValueError("ds:SignedInfo has no ds:Reference.")
+    for reference in references:
+        uri = reference.get("URI")
+        transforms = [t.get("Algorithm") for t in reference.iterfind(f"{_qn(_DS, 'Transforms')}/*")]
+        if any(t not in (_ENVELOPED_TRANSFORM, _C14N_ALG) for t in transforms):
+            raise ValueError(f"Unsupported transform in the Reference {uri!r}.")
+        algorithm = _required(reference, "DigestMethod").get("Algorithm", "")
+        if algorithm not in _DIGEST_ALG_HASH_NAMES:
+            raise ValueError(f"Unsupported DigestMethod: {algorithm!r}.")
+
+        if uri == "":
+            if _ENVELOPED_TRANSFORM not in transforms:
+                return None
+            data = etree.tostring(
+                _without_signature(signed_document), method="c14n", with_comments=False
+            )
+            covers_document = True
+        elif uri and uri.startswith("#"):
+            targets = [e for e in root.iter(etree.Element) if e.get(id_attribute) == uri[1:]]
+            # Two elements with one Id would let the signed one differ from the read one.
+            if len(targets) != 1:
+                return None
+            if targets[0] in signature.iterancestors():
+                raise ValueError(f"The Reference {uri!r} contains the signature: unsupported.")
+            data = _c14n(targets[0])
+            elements.append(targets[0])
+        else:
+            raise ValueError(f"Unsupported Reference URI: {uri!r}.")
+        expected = _decode_base64(_required(reference, "DigestValue"))
+        if hashlib.new(_DIGEST_ALG_HASH_NAMES[algorithm], data).digest() != expected:
+            return None
+
+    method = _required(signed_info, "SignatureMethod").get("Algorithm", "")
+    if method not in _SIGN_ALG_HASH_NAMES:
+        raise ValueError(f"Unsupported SignatureMethod: {method!r}.")
+    certificate = signature.find(
+        f"{_qn(_DS, 'KeyInfo')}/{_qn(_DS, 'X509Data')}/{_qn(_DS, 'X509Certificate')}"
+    )
+    if certificate is None:
+        raise ValueError("The signature carries no X509Certificate.")
+    certificate_der = _decode_base64(certificate)
+    public_key = x509.load_der_x509_certificate(certificate_der).public_key()
+    if not isinstance(public_key, rsa.RSAPublicKey):
+        raise ValueError("Only RSA certificates are supported.")
+    hash_type = {"sha1": hashes.SHA1, "sha256": hashes.SHA256}[_SIGN_ALG_HASH_NAMES[method]]
+    try:
+        public_key.verify(
+            _decode_base64(_required(signature, "SignatureValue")),
+            _c14n(signed_info),
+            padding.PKCS1v15(),
+            hash_type(),
+        )
+    except InvalidSignature:
+        return None
+    return _VerifiedSignature(signature, certificate_der, covers_document, elements)
 
 
 class XAdESEPESSigner(BaseDocumentSigner):
@@ -615,19 +761,38 @@ class XAdESEPESSigner(BaseDocumentSigner):
         return self._cert_info  # type: ignore[return-value]
 
     def verify(self, signed_document: bytes) -> bool:
-        """XAdES signature verification is not yet implemented.
+        """Return True if the XAdES signature of *signed_document* is valid.
 
-        Use an external XAdES verifier (e.g. DSS, VerifyCades) to validate
-        signatures produced by this signer.
+        Valid means: every ``ds:Reference`` digest and the ``SignatureValue``
+        match, the whole document and the signature's own
+        ``xades:SignedProperties`` are covered, and the signing certificate
+        digest in those properties is that of the certificate in ``ds:KeyInfo``.
+
+        Not checked: trust in the certificate (chain, validity period,
+        revocation), the signature policy, and the signing time. No credentials
+        are needed.
 
         Raises:
-            NotImplementedError: Always.
+            ValueError: If the document does not hold exactly one signature, or
+                the signature is incomplete or uses an unsupported algorithm.
         """
-        raise NotImplementedError(
-            "XAdES signature verification is not yet implemented in XAdESEPESSigner. "
-            "Use an external XAdES verifier (ETSI DSS, VerifyCades, or xmlsec) to "
-            "validate signatures produced by this signer."
+        verified = _verify_enveloped(signed_document, "Id")
+        if verified is None or not verified.covers_document:
+            return False
+        qualifying = _qn(_XADES, "QualifyingProperties")
+        own = verified.signature.findall(
+            f"{_qn(_DS, 'Object')}/{qualifying}/{_qn(_XADES, 'SignedProperties')}"
         )
+        if len(own) != 1 or own[0] not in verified.elements:
+            return False
+        digests = own[0].findall(f".//{_qn(_XADES, 'CertDigest')}")
+        if not digests:
+            return False
+        algorithm = _required(digests[0], "DigestMethod").get("Algorithm", "")
+        if algorithm not in _DIGEST_ALG_HASH_NAMES:
+            raise ValueError(f"Unsupported DigestMethod: {algorithm!r}.")
+        actual = hashlib.new(_DIGEST_ALG_HASH_NAMES[algorithm], verified.certificate_der)
+        return actual.digest() == _decode_base64(_required(digests[0], "DigestValue"))
 
     def cleanup(self) -> None:
         """Drop references to the private key and certificate material.
@@ -667,43 +832,34 @@ class XAdESEPESSigner(BaseDocumentSigner):
 
         signing_time = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Step 1: parse the document and compute its C14N digest
-        # (before injecting the signature — this is what the enveloped-
-        # signature transform on the final document will reproduce)
+        # Step 1: digest the document before the signature exists, which is
+        # what the enveloped-signature transform reproduces on the result.
         root = safe_fromstring(xml_bytes)
-        doc_c14n = _c14n(root)
-        doc_digest = _sha256_b64(doc_c14n)
+        doc_digest = _sha256_b64(_c14n(root))
 
-        # Step 2: build SignedProperties and compute its C14N digest
-        sp_elem = _build_signed_properties(sp_id, signing_time, cert_info, self._config)
-        sp_digest = _sha256_b64(_c14n(sp_elem))
-
-        # Step 3: build SignedInfo and sign its C14N
-        si_elem = _build_signed_info(doc_digest, sp_ref_id, sp_digest)
-        si_c14n = _c14n(si_elem)
-        sig_value_bytes = _sign_bytes(cert_info.private_key, si_c14n)
-        sig_value_b64 = base64.b64encode(sig_value_bytes).decode()
-
-        # Step 4: assemble the ds:Signature element
+        # Step 2: assemble the ds:Signature and attach it to the document.
+        # Canonical XML includes inherited namespaces, so nothing inside the
+        # signature can be digested or signed before it is in place.
         nsmap = {_DS_PREFIX: _DS, _XADES_PREFIX: _XADES}
-        sig_elem = etree.Element(_qn(_DS, "Signature"), nsmap=nsmap)
+        sig_elem = etree.SubElement(root, _qn(_DS, "Signature"), nsmap=nsmap)
         sig_elem.set("Id", sig_id)
-
-        sig_elem.append(si_elem)
 
         sv = etree.SubElement(sig_elem, _qn(_DS, "SignatureValue"))
         sv.set("Id", f"SignatureValue-{sig_uuid}")
-        sv.text = sig_value_b64
 
         sig_elem.append(_build_key_info(cert_info))
 
         obj_elem = etree.SubElement(sig_elem, _qn(_DS, "Object"))
         qp = etree.SubElement(obj_elem, _qn(_XADES, "QualifyingProperties"))
         qp.set("Target", f"#{sig_id}")
+        sp_elem = _build_signed_properties(sp_id, signing_time, cert_info, self._config)
         qp.append(sp_elem)
 
-        # Step 5: append the signature to the document root
-        root.append(sig_elem)
+        # Step 3: digest SignedProperties in place, then sign SignedInfo in place
+        si_elem = _build_signed_info(doc_digest, sp_ref_id, _sha256_b64(_c14n(sp_elem)))
+        sig_elem.insert(0, si_elem)
+        sig_value_bytes = _sign_bytes(cert_info.private_key, _c14n(si_elem))
+        sv.text = base64.b64encode(sig_value_bytes).decode()
 
         return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
 
@@ -766,8 +922,7 @@ def _build_xmldsig_signed_info(
     ``xmldsig-core-schema_v1.01.xsd``, whose ``TransformsType`` requires
     exactly two ``Transform`` elements.
     """
-    nsmap = {_DS_PREFIX: _DS}
-    si = etree.Element(_qn(_DS, "SignedInfo"), nsmap=nsmap)
+    si = etree.Element(_qn(_DS, "SignedInfo"), nsmap={None: _DS})  # type: ignore[dict-item]
 
     cm = etree.SubElement(si, _qn(_DS, "CanonicalizationMethod"))
     cm.set("Algorithm", _C14N_ALG)
@@ -829,21 +984,24 @@ class XMLDSigSigner(BaseDocumentSigner):
         return self._cert_info  # type: ignore[return-value]
 
     def verify(self, signed_document: bytes) -> bool:
-        """XML-DSig signature verification is not yet implemented.
+        """Return True if the XML-DSig signature of *signed_document* is valid.
 
-        Use an external XML-DSig verifier (e.g. xmlsec, the SEFAZ
-        validation webservice) to validate signatures produced by this
-        signer.
+        Valid means: the digest and the ``SignatureValue`` match, and the
+        signature covers a ``config.signed_element_local_name`` element by its
+        ``config.id_attribute``, with no second element of the same identifier.
+
+        Not checked: trust in the certificate (chain, validity period,
+        revocation). No credentials are needed.
 
         Raises:
-            NotImplementedError: Always.
+            ValueError: If the document does not hold exactly one signature, or
+                the signature is incomplete or uses an unsupported algorithm.
         """
-        raise NotImplementedError(
-            "XML-DSig signature verification is not yet implemented in "
-            "XMLDSigSigner. Use an external verifier (xmlsec, or the SEFAZ "
-            "validation webservice) to validate signatures produced by this "
-            "signer."
-        )
+        verified = _verify_enveloped(signed_document, self._config.id_attribute)
+        if verified is None:
+            return False
+        name = self._config.signed_element_local_name
+        return any(etree.QName(element).localname == name for element in verified.elements)
 
     def cleanup(self) -> None:
         """Drop references to the private key and certificate material.
@@ -892,28 +1050,23 @@ class XMLDSigSigner(BaseDocumentSigner):
         # transform is a no-op here: no ds:Signature exists yet inside it)
         element_digest = _digest_b64(_c14n(target), self._config.digest_algorithm)
 
+        # Last child of the document root (sibling of infNFe inside NFe). The
+        # signature uses the default namespace, without a prefix, and SignedInfo
+        # is signed once it is in place.
+        sig_elem = etree.SubElement(root, _qn(_DS, "Signature"), nsmap={None: _DS})  # type: ignore[dict-item]
         si_elem = _build_xmldsig_signed_info(
             reference_uri,
             element_digest,
             self._config.signature_algorithm,
             self._config.digest_algorithm,
         )
-        si_c14n = _c14n(si_elem)
-        hash_name = _SIGN_ALG_HASH_NAMES.get(self._config.signature_algorithm, "sha256")
-        sig_value_bytes = _sign_bytes(cert_info.private_key, si_c14n, hash_name)
-        sig_value_b64 = base64.b64encode(sig_value_bytes).decode()
-
-        nsmap = {_DS_PREFIX: _DS}
-        sig_elem = etree.Element(_qn(_DS, "Signature"), nsmap=nsmap)
         sig_elem.append(si_elem)
-
         sv = etree.SubElement(sig_elem, _qn(_DS, "SignatureValue"))
-        sv.text = sig_value_b64
+        sig_elem.append(_build_key_info(cert_info, prefix=None))
 
-        sig_elem.append(_build_key_info(cert_info))
-
-        # Last child of the document root (sibling of infNFe inside NFe)
-        root.append(sig_elem)
+        hash_name = _SIGN_ALG_HASH_NAMES.get(self._config.signature_algorithm, "sha256")
+        sig_value_bytes = _sign_bytes(cert_info.private_key, _c14n(si_elem), hash_name)
+        sv.text = base64.b64encode(sig_value_bytes).decode()
 
         return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
 
@@ -921,6 +1074,81 @@ class XMLDSigSigner(BaseDocumentSigner):
 # ---------------------------------------------------------------------------
 # CAdES-BES (CMS/PKCS#7 attached signature) — IT FatturaPA and friends
 # ---------------------------------------------------------------------------
+
+# id-aa-signingCertificateV2, 1.2.840.113549.1.9.16.2.47, as a DER OBJECT IDENTIFIER
+_OID_SIGNING_CERTIFICATE_V2 = bytes.fromhex("060b2a864886f70d010910022f")
+
+
+def _der(tag: int, content: bytes) -> bytes:
+    """Encode one DER value with a single-byte tag."""
+    size = len(content)
+    if size < 0x80:
+        return bytes((tag, size)) + content
+    length = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes((tag, 0x80 | len(length))) + length + content
+
+
+def _der_children(value: bytes) -> list[bytes]:
+    """Split the content of a constructed DER value into its encoded children."""
+
+    def _span(data: bytes, start: int) -> tuple[int, int]:
+        first = data[start + 1]
+        if first < 0x80:
+            return start + 2, start + 2 + first
+        header = start + 2 + (first & 0x7F)
+        return header, header + int.from_bytes(data[start + 2 : header], "big")
+
+    begin, end = _span(value, 0)
+    children = []
+    while begin < end:
+        _, after = _span(value, begin)
+        children.append(value[begin:after])
+        begin = after
+    return children
+
+
+def _signing_certificate_v2(certificate_der: bytes, issuer: bytes, serial: bytes) -> bytes:
+    """Build the signing-certificate-v2 attribute for a certificate.
+
+    SigningCertificateV2 holds one ESSCertIDv2: the SHA-256 certificate hash
+    (the default algorithm, so DER leaves it out) and the issuer and serial.
+
+    Args:
+        certificate_der: The signing certificate.
+        issuer: The encoded issuer ``Name`` of that certificate.
+        serial: Its serial number, encoded as a DER ``INTEGER``.
+    """
+    general_names = _der(0x30, _der(0xA4, issuer))  # one directoryName
+    issuer_serial = _der(0x30, general_names + serial)
+    cert_id = _der(0x30, _der(0x04, hashlib.sha256(certificate_der).digest()) + issuer_serial)
+    value = _der(0x30, _der(0x30, cert_id))
+    return _der(0x30, _OID_SIGNING_CERTIFICATE_V2 + _der(0x31, value))
+
+
+def _add_signing_certificate(cms_der: bytes, cert_info: _CertInfo) -> bytes:
+    """Add signing-certificate-v2 to a one-signer CMS SignedData and sign again.
+
+    ``cryptography`` cannot add signed attributes, so the attribute is put into
+    the structure it built, and the signature over the attributes is replaced.
+    """
+    content_type, explicit = _der_children(cms_der)
+    (signed_data,) = _der_children(explicit)
+    *head, signer_infos = _der_children(signed_data)
+    (signer_info,) = _der_children(signer_infos)
+    # version, sid, digestAlgorithm, [0] signedAttrs, signatureAlgorithm, signature
+    parts = _der_children(signer_info)
+    if len(parts) != 6 or parts[3][0] != 0xA0:
+        raise ValueError("Unexpected SignerInfo structure.")
+    issuer, serial = _der_children(parts[1])  # sid is an IssuerAndSerialNumber
+    attribute = _signing_certificate_v2(cert_info.cert_der, issuer, serial)
+    attributes = [*_der_children(parts[3]), attribute]
+    content = b"".join(sorted(attributes))  # DER order of a SET OF
+    parts[3] = _der(0xA0, content)
+    # The signature covers the attributes tagged as a SET, not as [0].
+    parts[5] = _der(0x04, sign_data(cert_info.private_key, _der(0x31, content)))
+    signer_infos = _der(0x31, _der(0x30, b"".join(parts)))
+    signed_data = _der(0x30, b"".join(head) + signer_infos)
+    return _der(0x30, content_type + _der(0xA0, signed_data))
 
 
 @dataclass
@@ -1004,6 +1232,9 @@ class CAdESSigner(BaseDocumentSigner):
     def sign(self, document: bytes) -> bytes:
         """Return *document* wrapped in a DER-encoded PKCS#7 SignedData envelope.
 
+        The signed attributes include signing-certificate-v2, which binds the
+        signature to the signing certificate.
+
         Args:
             document: Raw document bytes (typically FatturaPA XML) to sign.
 
@@ -1037,7 +1268,8 @@ class CAdESSigner(BaseDocumentSigner):
             .add_signer(cert, cert_info.private_key, hashes.SHA256())  # type: ignore[arg-type]
         )
 
-        return builder.sign(Encoding.DER, [pkcs7.PKCS7Options.Binary])
+        cms = builder.sign(Encoding.DER, [pkcs7.PKCS7Options.Binary])
+        return _add_signing_certificate(cms, cert_info)
 
 
 # ---------------------------------------------------------------------------
